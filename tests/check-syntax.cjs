@@ -1,0 +1,27 @@
+const fs = require('node:fs');
+const vm = require('node:vm');
+for (const file of [
+  'code.gs',
+  'shared.js',
+  'client.js',
+  'admin.js',
+  'integration-config.js',
+  'sync.js',
+  'server.cjs',
+  'gateway-client.js',
+  'admin-assistant.js',
+  'pwa.js',
+  'notification-center.js',
+  'service-worker.js',
+  'booking-celebration.js',
+  'integration/controller.cjs',
+  'integration/gateway.cjs',
+  'integration/store.cjs',
+  'integration/push-service.cjs',
+  'agent/model-adapter.cjs',
+  'integration/backend-client.cjs',
+]) {
+  new vm.Script(fs.readFileSync(file, 'utf8'), { filename: file });
+  console.log('Syntax OK: ' + file);
+}
+for (const file of ['appsscript.json', 'package.json']) JSON.parse(fs.readFileSync(file, 'utf8'));

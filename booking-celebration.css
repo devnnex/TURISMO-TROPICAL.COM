@@ -1,0 +1,219 @@
+/* A restrained success state belongs to the chat; it never covers its controls. */
+.booking-success-card {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  flex-shrink: 0;
+  margin: 12px 24px 0;
+  padding: 14px 16px;
+  border: 1px solid #b7ddec;
+  border-radius: 12px;
+  background: linear-gradient(115deg, #e9f7fc, #f7fcff);
+  box-shadow: 0 4px 16px #0c608008;
+  color: #164d69;
+  position: relative;
+  animation: booking-confirmation-in 220ms ease-out;
+}
+.booking-success-symbol {
+  display: grid;
+  place-items: center;
+  height: 31px;
+  width: 31px;
+  border-radius: 10px;
+  background: #0788b7;
+  color: #fff;
+  font-size: 18px;
+  line-height: 1;
+  flex-shrink: 0;
+}
+.booking-success-copy {
+  min-width: 0;
+  flex: 1;
+}
+.booking-success-title {
+  display: block;
+  font-size: 14px;
+  font-weight: 700;
+  letter-spacing: -0.2px;
+  line-height: 1.5;
+}
+.booking-success-reference {
+  font-size: 11px;
+  line-height: 1.6;
+  margin: 3px 0 0;
+  color: #50768b;
+  overflow-wrap: anywhere;
+}
+.booking-success-reference b {
+  font-weight: 600;
+  letter-spacing: 0.3px;
+  color: #225d7c;
+}
+.booking-success-destination {
+  font-size: 11px;
+  line-height: 1.6;
+  margin: 3px 0 0;
+  color: #557b90;
+  overflow-wrap: anywhere;
+}
+.booking-success-close {
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+  width: 27px;
+  height: 27px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: #5d8195;
+  font-size: 23px;
+  line-height: 1;
+  margin: -3px -4px 0 0;
+  cursor: pointer;
+}
+.booking-success-close:hover {
+  background: #cbe8f36b;
+  color: #135c80;
+}
+.booking-success-close:focus-visible,
+.booking-pending-note button:focus-visible {
+  outline: 3px solid #66b9da;
+  outline-offset: 3px;
+}
+.booking-pending-note {
+  flex-shrink: 0;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  margin: 6px 24px;
+  padding: 10px 12px;
+  background: #edf7fc;
+  border: 1px solid #d2e8f3;
+  border-radius: 9px;
+  color: #567c93;
+}
+.booking-pending-note p {
+  font-size: 11px;
+  line-height: 1.6;
+  margin: 0;
+}
+.booking-pending-note button {
+  background: none;
+  border: 0;
+  color: #0b7daa;
+  font: inherit;
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.6;
+  padding: 4px 0;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+.booking-confetti {
+  position: fixed;
+  z-index: 85;
+  pointer-events: none;
+  contain: strict;
+  overflow: hidden;
+}
+.booking-confirmation-dialog {
+  padding: 0;
+  border: 1px solid #d6eaf5;
+  border-radius: 17px;
+  max-width: 500px;
+  width: calc(100% - 36px);
+  background: #f6fcff;
+  color: #164d69;
+  box-shadow: 0 25px 90px #003a5a2b;
+}
+.booking-confirmation-dialog::backdrop {
+  background: #052d4b66;
+  backdrop-filter: blur(5px);
+}
+.booking-confirmation-dialog .booking-success-dialog-card {
+  margin: 0;
+  border: 0;
+  border-radius: 16px;
+  padding: 25px;
+  box-shadow: none;
+}
+.booking-confirmation-dialog .booking-success-title {
+  font-size: 21px;
+  line-height: 1.4;
+  letter-spacing: -0.6px;
+}
+.booking-confirmation-dialog .booking-success-reference,
+.booking-confirmation-dialog .booking-success-destination {
+  font-size: 13px;
+  margin-top: 8px;
+}
+@keyframes booking-confirmation-in {
+  from {
+    opacity: 0;
+    transform: translateY(-3px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+@media (min-width: 1024px) {
+  .booking-success-title {
+    font-size: 16px;
+  }
+  .booking-success-reference,
+  .booking-success-destination,
+  .booking-pending-note p,
+  .booking-pending-note button {
+    font-size: 13px;
+  }
+}
+@media (max-width: 540px) {
+  .booking-success-card {
+    margin: 9px 12px 0;
+    padding: 11px 12px;
+    gap: 9px;
+  }
+  .booking-success-symbol {
+    height: 27px;
+    width: 27px;
+    border-radius: 9px;
+    font-size: 16px;
+  }
+  .booking-success-title {
+    font-size: 12px;
+  }
+  .booking-success-reference,
+  .booking-success-destination {
+    font-size: 10px;
+  }
+  .booking-success-close {
+    height: 25px;
+    width: 25px;
+    font-size: 21px;
+  }
+  .booking-pending-note {
+    margin: 6px 12px;
+    gap: 8px;
+    padding: 8px 10px;
+  }
+  .booking-pending-note p,
+  .booking-pending-note button {
+    font-size: 10px;
+  }
+  .booking-confirmation-dialog .booking-success-dialog-card {
+    padding: 22px 19px;
+  }
+  .booking-confirmation-dialog .booking-success-title {
+    font-size: 19px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .booking-success-card {
+    animation: none;
+  }
+  .booking-confetti {
+    display: none;
+  }
+}

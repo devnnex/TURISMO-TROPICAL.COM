@@ -1,0 +1,125 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://turismo-tropical.local/agent/decision-v1",
+  "title": "Turismo Tropical bounded intent classifier",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "section",
+    "intent",
+    "confidence",
+    "next_step",
+    "slots",
+    "missing_fields",
+    "acceptance_candidate",
+    "reply"
+  ],
+  "properties": {
+    "schema_version": { "const": "tt-agent-v1" },
+    "section": { "enum": ["inspiration", "national", "international", "getaways", "flights", "bookings"] },
+    "intent": {
+      "enum": [
+        "greet",
+        "search",
+        "select_departure",
+        "provide_details",
+        "quote",
+        "accept_booking",
+        "my_booking",
+        "payment_claim",
+        "handoff",
+        "out_of_scope"
+      ]
+    },
+    "confidence": { "type": "number", "minimum": 0, "maximum": 1 },
+    "next_step": {
+      "enum": [
+        "ask",
+        "search_availability",
+        "get_offer_details",
+        "prepare_quote",
+        "request_hold",
+        "request_confirmation",
+        "lookup_owned_booking",
+        "handoff",
+        "answer"
+      ]
+    },
+    "slots": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "destination",
+        "origin",
+        "departure_date",
+        "return_date",
+        "adults",
+        "child_ages",
+        "accommodation",
+        "budget_minor",
+        "currency",
+        "name",
+        "email",
+        "phone",
+        "booking_reference",
+        "departure_id",
+        "selection_index"
+      ],
+      "properties": {
+        "destination": { "type": ["string", "null"], "maxLength": 150 },
+        "origin": { "type": ["string", "null"], "maxLength": 150 },
+        "departure_date": { "type": ["string", "null"], "pattern": "^\\d{4}-\\d{2}-\\d{2}$" },
+        "return_date": { "type": ["string", "null"], "pattern": "^\\d{4}-\\d{2}-\\d{2}$" },
+        "adults": { "type": ["integer", "null"], "minimum": 1, "maximum": 100 },
+        "child_ages": {
+          "type": "array",
+          "maxItems": 100,
+          "items": { "type": "integer", "minimum": 0, "maximum": 17 }
+        },
+        "accommodation": { "enum": ["single", "double_or_triple", null] },
+        "budget_minor": { "type": ["integer", "null"], "minimum": 0, "maximum": 1000000000000 },
+        "currency": { "enum": ["COP", "USD", "EUR", null] },
+        "name": { "type": ["string", "null"], "maxLength": 150 },
+        "email": { "type": ["string", "null"], "maxLength": 180 },
+        "phone": { "type": ["string", "null"], "maxLength": 30 },
+        "booking_reference": { "type": ["string", "null"], "maxLength": 120 },
+        "departure_id": { "type": ["string", "null"], "maxLength": 120 },
+        "selection_index": { "type": ["integer", "null"], "minimum": 1, "maximum": 10 }
+      }
+    },
+    "missing_fields": {
+      "type": "array",
+      "maxItems": 10,
+      "uniqueItems": true,
+      "items": {
+        "enum": [
+          "destination",
+          "origin",
+          "dates",
+          "adults",
+          "children_count",
+          "child_ages",
+          "accommodation",
+          "budget_currency",
+          "name",
+          "contact",
+          "consent",
+          "offer_selection",
+          "acceptance",
+          "booking_reference"
+        ]
+      }
+    },
+    "acceptance_candidate": { "enum": ["none", "uncertain", "explicit"] },
+    "reply": { "type": "string", "maxLength": 1800 }
+  },
+  "x-security": {
+    "model_output_is_untrusted": true,
+    "confidence_never_grants_authority": true,
+    "no_backend_action_or_payload_from_model": true,
+    "mutations_built_by_deterministic_orchestrator": true,
+    "acceptance_candidate_is_not_consent_evidence": true,
+    "booking_success_requires_committed_backend_receipt": true
+  }
+}

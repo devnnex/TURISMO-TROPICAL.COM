@@ -1,0 +1,456 @@
+/* Reading sizes for computers. Kept separate so mobile typography is unchanged. */
+.sync-status {
+  position: fixed;
+  bottom: 16px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 80;
+  border: 1px solid #bcd7e7;
+  border-radius: 9px;
+  background: #f8fcfff5;
+  color: #357394;
+  padding: 9px 14px;
+  font-size: 12px;
+  box-shadow: 0 4px 20px #03395315;
+}
+.sync-status[data-state='error'] {
+  background: #fff4eb;
+  color: #9b631b;
+  border-color: #ebd3b3;
+}
+.sync-status[data-state='pending'] {
+  background: #edf8ff;
+  color: #2879a6;
+}
+.admin-sidebar {
+  overflow-y: auto;
+  scrollbar-width: thin;
+  scrollbar-color: #7fb6d347 transparent;
+}
+.admin-sidebar-bottom {
+  flex-shrink: 0;
+}
+@media (min-width: 1024px) {
+  .top-nav,
+  .top-nav > button,
+  .top-nav .admin-link {
+    font-size: 14px;
+  }
+  .intro > div > p,
+  .intro-note p {
+    font-size: 15px !important;
+  }
+  .travel-workspace {
+    grid-template-columns: 282px minmax(0, 1fr);
+    min-height: 580px;
+  }
+  .travel-section strong {
+    font-size: 15px;
+  }
+  .travel-section small {
+    font-size: 12px;
+    line-height: 1.5;
+  }
+  .travel-section {
+    gap: 12px;
+    padding: 12px 11px;
+  }
+  .travel-section > span {
+    gap: 4px;
+  }
+  .sidebar-heading h2 {
+    font-size: 17px;
+  }
+  .sidebar-heading .eyebrow {
+    font-size: 10px;
+    letter-spacing: 1px;
+  }
+  .concierge-note strong,
+  .concierge-note > .text-link,
+  .sidebar-help {
+    font-size: 12px;
+  }
+  .concierge-note p {
+    font-size: 12px;
+    line-height: 1.65;
+  }
+  .agent-identity h2 {
+    font-size: 17px;
+  }
+  .agent-identity h2 > span,
+  .agent-identity p,
+  .section-pill {
+    font-size: 12px;
+  }
+  .welcome h2 {
+    font-size: clamp(30px, 2.6vw, 39px);
+  }
+  .welcome > p {
+    font-size: 15px;
+    max-width: 490px;
+    line-height: 1.75;
+  }
+  .welcome-kicker {
+    font-size: 10px;
+  }
+  .welcome-symbol {
+    width: 48px;
+    height: 48px;
+  }
+  .destination-caption strong {
+    font-size: 18px;
+  }
+  .destination-caption small {
+    font-size: 11px;
+  }
+  .destination-eyebrow {
+    font-size: 9px;
+  }
+  .inspiration-caption {
+    font-size: 11px;
+  }
+  .suggestion {
+    font-size: 13px;
+    padding: 9px 11px;
+  }
+  .composer textarea {
+    font-size: 16px;
+    min-height: 36px;
+  }
+  .composer-caption,
+  .composer-caption > button {
+    font-size: 11px;
+  }
+  .composer {
+    padding: 10px;
+  }
+  .send-button {
+    width: 39px;
+    height: 39px;
+  }
+  .message-bubble {
+    font-size: 16px;
+    line-height: 1.8;
+  }
+  .message-meta,
+  .chat-context-marker {
+    font-size: 11px;
+  }
+  .message-cta {
+    font-size: 13px;
+  }
+  .typing-row {
+    font-size: 12px;
+  }
+  .site-footer,
+  .site-footer > button,
+  .footer-center {
+    font-size: 12px;
+  }
+  .admin-sidebar {
+    width: 260px;
+  }
+  .admin-main {
+    margin-left: 260px;
+  }
+  .admin-sidebar nav a {
+    font-size: 14px;
+  }
+  .admin-sidebar .nav-caption {
+    font-size: 10px;
+  }
+  .workspace-label {
+    font-size: 12px;
+  }
+  .workspace-label > span:last-child,
+  .nav-badge {
+    font-size: 10px;
+  }
+  .operator-box strong,
+  .sidebar-site-link strong {
+    font-size: 13px;
+  }
+  .operator-box small,
+  .sidebar-site-link p,
+  .sidebar-site-link a {
+    font-size: 12px;
+  }
+  .admin-breadcrumb {
+    font-size: 14px;
+  }
+  .demo-status {
+    font-size: 12px;
+  }
+  .page-heading h1 {
+    font-size: 34px;
+  }
+  .page-heading p {
+    font-size: 15px;
+  }
+  .page-heading .eyebrow {
+    font-size: 11px;
+  }
+  .page-heading-actions > .primary,
+  .page-heading-actions > .secondary {
+    font-size: 14px;
+  }
+  .heading-date {
+    font-size: 12px;
+  }
+  .dashboard-welcome h2 {
+    font-size: 29px;
+  }
+  .dashboard-welcome p {
+    font-size: 14px;
+  }
+  .dashboard-welcome .eyebrow {
+    font-size: 10px;
+  }
+  .dashboard-welcome .text-link {
+    font-size: 13px;
+  }
+  .metric-top {
+    font-size: 13px;
+  }
+  .metric-value {
+    font-size: 35px;
+  }
+  .metric-bottom {
+    font-size: 11px;
+    line-height: 1.6;
+  }
+  .panel-heading h2 {
+    font-size: 17px;
+  }
+  .panel-heading p,
+  .table-panel .panel-heading p {
+    font-size: 12px;
+  }
+  .panel-heading .text-link,
+  .panel-heading .secondary {
+    font-size: 12px;
+  }
+  .chart-tab,
+  .chart-total small,
+  .bar-column > small,
+  .chart-legend {
+    font-size: 11px;
+  }
+  .interest-row > div:first-child {
+    font-size: 13px;
+  }
+  .interest-row b,
+  .panel-note {
+    font-size: 11px;
+  }
+  table {
+    font-size: 14px;
+  }
+  th {
+    font-size: 12px;
+  }
+  td strong {
+    font-size: 13px;
+  }
+  td small,
+  .table-bottom,
+  .badge,
+  .admin-footer {
+    font-size: 11px;
+  }
+  .search-field input,
+  .toolbar select {
+    font-size: 14px;
+  }
+  .data-note,
+  .form-note {
+    font-size: 12px;
+  }
+  .settings-form label {
+    font-size: 14px;
+  }
+  .settings-form input,
+  .settings-form textarea,
+  .settings-form select {
+    font-size: 15px;
+  }
+  .settings-form .primary,
+  .destination-admin-actions > .text-link,
+  .toggle-label {
+    font-size: 13px;
+  }
+  .destination-admin-body > .eyebrow {
+    font-size: 11px;
+  }
+  .destination-admin-body > p {
+    font-size: 14px;
+  }
+  .destination-admin-detail {
+    font-size: 13px;
+  }
+  .destination-admin-detail small {
+    font-size: 11px;
+  }
+  .context-item strong,
+  .context-status strong,
+  .info-card strong {
+    font-size: 14px;
+  }
+  .context-item small,
+  .context-status p {
+    font-size: 12px;
+  }
+  .info-card p,
+  .integration-status p {
+    font-size: 14px;
+  }
+  .integration-status strong {
+    font-size: 15px;
+  }
+  .conversation-workspace {
+    grid-template-columns: 310px minmax(0, 1fr);
+  }
+  .conversation-item strong,
+  .conversation-item p {
+    font-size: 13px;
+  }
+  .conversation-item small,
+  .conversation-item time {
+    font-size: 11px;
+  }
+  .conversation-detail-header h2 {
+    font-size: 16px;
+  }
+  .conversation-detail-header p,
+  .conversation-detail-header select {
+    font-size: 12px;
+  }
+  .conversation-history .message-bubble,
+  .admin-message-form textarea {
+    font-size: 15px;
+  }
+  .conversation-list-toolbar select {
+    font-size: 13px;
+  }
+  .conversation-preview-note {
+    font-size: 11px;
+  }
+  .team-role {
+    font-size: 13px;
+  }
+  .modal {
+    width: min(620px, calc(100% - 40px));
+  }
+  .modal-header h2 {
+    font-size: 28px;
+  }
+  .modal-copy,
+  .modal-success p {
+    font-size: 15px;
+  }
+  .modal-form label,
+  .details-grid dt {
+    font-size: 13px;
+  }
+  .modal-form input,
+  .modal-form textarea,
+  .modal-form select {
+    font-size: 15px;
+  }
+  .details-grid {
+    font-size: 15px;
+  }
+  .modal-actions .primary,
+  .modal-actions .secondary {
+    font-size: 14px;
+  }
+  .login-card > .eyebrow,
+  .demo-login > span {
+    font-size: 10px;
+  }
+  .login-card > p,
+  .login-card label,
+  .login-card input {
+    font-size: 14px;
+  }
+  .login-options,
+  .login-options .text-link,
+  .demo-login p {
+    font-size: 12px;
+  }
+  .login-submit,
+  .demo-login > .secondary {
+    font-size: 14px;
+  }
+  .login-card {
+    max-width: 450px;
+  }
+  .login-form-area {
+    width: 450px;
+  }
+  .login-footer,
+  .back-to-site {
+    font-size: 12px;
+  }
+  .help-step strong {
+    font-size: 15px;
+  }
+  .help-step p {
+    font-size: 14px;
+  }
+  .toast {
+    font-size: 14px;
+  }
+}
+@media (min-width: 1024px) and (max-width: 1200px) {
+  .metrics-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .dashboard-grid {
+    grid-template-columns: 1fr;
+  }
+  .settings-grid {
+    grid-template-columns: 1fr;
+  }
+  .conversation-workspace {
+    grid-template-columns: 260px minmax(0, 1fr);
+  }
+  .agent-identity h2 > span {
+    display: none;
+  }
+}
+@media (min-width: 1024px) and (max-height: 850px) {
+  .travel-workspace {
+    min-height: 480px;
+  }
+  .travel-section {
+    padding: 10px;
+  }
+  .travel-section strong {
+    font-size: 14px;
+  }
+  .travel-section small {
+    font-size: 11px;
+  }
+  .welcome h2 {
+    font-size: 30px;
+  }
+  .welcome > p {
+    font-size: 14px;
+    margin: 8px auto 12px;
+    line-height: 1.65;
+  }
+  .welcome-symbol,
+  .inspiration-caption {
+    display: none;
+  }
+  .destination-card {
+    height: 90px;
+  }
+  .destination-caption strong {
+    font-size: 16px;
+  }
+  .suggestion {
+    font-size: 12px;
+  }
+}

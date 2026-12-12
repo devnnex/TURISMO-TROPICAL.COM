@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#07517c">
+  <meta name="robots" content="noindex,nofollow">
+  <title>Agencia · Turismo Tropical</title>
+  <link rel="icon" type="image/svg+xml" href="assets/brand-mark.svg">
+  <link rel="stylesheet" href="styles.css">
+  <link rel="stylesheet" href="desktop.css">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="apple-touch-icon" href="assets/icon-192.png">
+  <link rel="stylesheet" href="pwa.css">
+  <script defer src="shared.js"></script>
+  <script defer src="integration-config.js"></script>
+  <script defer src="sync.js"></script>
+  <script defer src="admin-assistant.js"></script>
+  <script defer src="admin.js"></script>
+  <script defer src="pwa.js"></script>
+  <script defer src="notification-center.js"></script>
+  <script defer src="gateway-client.js"></script>
+</head>
+<body class="admin-page">
+  <a class="skip-link" href="#adminContent">Ir al contenido</a>
+  <section class="login-screen" id="loginScreen" aria-label="Acceso a la agencia">
+    <div class="login-story"><a class="brand brand-light" href="index.html"><img src="assets/brand-mark.svg" width="50" height="50" alt=""><span><strong class="brand-name">turismo <b>tropical</b></strong><small class="brand-tagline">TE ACERCAMOS AL MUNDO</small></span></a><div class="login-story-copy"><span class="eyebrow light">EL MUNDO EMPIEZA EN TU EQUIPO</span><h1>Detrás de cada viaje,<br>hay una gran historia.<br><em>Y tú la haces posible.</em></h1><p>Tu agencia, tus viajeros y todas esas ganas de descubrir.<br>Todo en un mismo lugar.</p><div class="story-tag"><i data-icon="map-pin"></i> Conectando sueños con destinos</div></div><span class="login-copyright">Turismo Tropical · Panel de la agencia</span></div>
+    <div class="login-form-area"><a href="index.html" class="back-to-site"><i data-icon="arrow-left"></i> Volver al sitio</a><form class="login-card" id="loginForm"><img class="login-card-logo" src="assets/brand-mark.svg" alt="" width="62" height="62"><span class="login-symbol"><i data-icon="shield-check"></i></span><span class="eyebrow">ACCESO OPERATIVO · TURISMO TROPICAL</span><h2>Iniciar sesión.</h2><p>Tu agencia empieza contigo. Ingresa con tu usuario y PIN.</p><label>Usuario<div class="input-with-icon"><i data-icon="user"></i><input name="username" autocomplete="username" placeholder="Tu usuario" required maxlength="80"></div></label><label>PIN de acceso<div class="input-with-icon"><i data-icon="lock"></i><input id="pinInput" name="pin" type="password" inputmode="numeric" autocomplete="current-password" placeholder="Tu PIN personal" required maxlength="12"><button type="button" class="icon-button" id="togglePin" aria-label="Mostrar PIN"><i data-icon="eye"></i></button></div></label><div class="login-options"><span><i data-icon="shield-check"></i> Espacio de tu equipo</span><button class="text-link" type="button" id="loginHelp">Necesito ayuda</button></div><p class="form-error" id="loginError" role="alert" hidden></p><button class="primary login-submit" type="submit">Entrar a la agencia <i data-icon="arrow-right"></i></button><div class="demo-login"><span>ESTÁS EXPLORANDO LA INTERFAZ</span><p>Usuario <strong>admin</strong> · PIN <strong>1234</strong></p><button type="button" class="secondary" id="demoLogin">Explorar demostración <i data-icon="arrow-up-right"></i></button></div></form><span class="login-footer">Hecho para que tu agencia llegue más lejos.</span></div>
+  </section>
+  <div class="admin-shell" id="adminShell" hidden>
+    <button class="sidebar-backdrop" id="adminBackdrop" aria-label="Cerrar menú" hidden></button>
+    <aside class="admin-sidebar" id="adminSidebar"><a class="brand brand-light" href="#dashboard"><img src="assets/brand-mark.svg" width="44" height="44" alt=""><span><strong class="brand-name">turismo <b>tropical</b></strong><small>ESPACIO DE LA AGENCIA</small></span></a><div class="workspace-label"><span class="status-dot"></span> Panel operativo <span>DEMO</span></div><span class="nav-caption">TU AGENCIA</span><nav id="adminNav" aria-label="Administración"></nav><div class="admin-sidebar-bottom"><div class="sidebar-site-link"><i data-icon="globe"></i><strong>Así te ven tus viajeros</strong><p>Visita la experiencia de tu agencia.</p><a href="index.html" target="_blank" rel="noopener">Ver sitio web <i data-icon="arrow-up-right"></i></a></div><div class="operator-box"><span class="operator-avatar">AT</span><div><strong>Administrador</strong><small>Turismo Tropical</small></div><button class="icon-button" id="logoutButton" title="Cerrar sesión" aria-label="Cerrar sesión"><i data-icon="log-out"></i></button></div></div></aside>
+    <div class="admin-main"><header class="admin-topbar"><div class="admin-breadcrumb"><button class="icon-button mobile-admin-only" id="openAdminSidebar" aria-label="Abrir menú de administración" aria-controls="adminSidebar" aria-expanded="false"><i data-icon="menu"></i></button><span>Mi agencia</span><i data-icon="chevron-right"></i><strong id="breadcrumbTitle">Inicio</strong></div><div class="admin-top-actions"><span class="demo-status"><span></span> Entorno de demostración</span><button class="icon-button" id="notificationsButton" aria-label="Ver notificaciones"><i data-icon="bell"></i><span class="notification-dot"></span></button><span class="top-avatar">AT</span></div></header><main id="adminContent" tabindex="-1"></main><footer class="admin-footer"><span>© <span class="current-year">2026</span> Turismo Tropical</span><span>Todos los datos de esta vista son de demostración.</span></footer></div>
+  </div>
+  <dialog class="modal" id="appModal" aria-labelledby="modalTitle"><div class="modal-header"><div><span class="eyebrow" id="modalEyebrow">TURISMO TROPICAL</span><h2 id="modalTitle"></h2></div><button class="icon-button" data-close-modal aria-label="Cerrar ventana"><i data-icon="x"></i></button></div><div id="modalBody"></div></dialog>
+  <div class="toast-stack" id="toastStack" role="status" aria-live="polite"></div>
+</body>
+</html>

@@ -1,0 +1,9 @@
+node_modules/
+*.log
+.env
+.env.*
+!.env.example
+test-results/
+playwright-report/
+.runtime/
+n8n/.private/

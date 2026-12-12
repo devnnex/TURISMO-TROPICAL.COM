@@ -1,0 +1,31 @@
+name: Verificar Turismo Tropical
+on:
+  push:
+    branches: [main]
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  checks:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npx playwright install --with-deps chromium
+      - name: Preparar navegador y servidor de prueba
+        run: |
+          node -e 'require("fs").appendFileSync(process.env.GITHUB_ENV,"BROWSER_PATH="+require("playwright").chromium.executablePath()+"\n")'
+          node server.cjs > server.log 2>&1 &
+          for attempt in {1..30}; do
+            if curl --fail --silent http://127.0.0.1:4173/ > /dev/null; then exit 0; fi
+            sleep 1
+          done
+          cat server.log
+          exit 1
+      - run: npm run check
+      - run: npm test

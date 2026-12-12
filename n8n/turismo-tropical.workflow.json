@@ -1,0 +1,527 @@
+{
+  "name": "Turismo Tropical - Agente de viajes IA",
+  "nodes": [
+    {
+      "id": "678a2731-f1f8-40cf-950a-77a5ef206fc3",
+      "name": "Entrada web Turismo Tropical",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2.2,
+      "position": [
+        0,
+        192
+      ],
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "turismo-tropical-agent-v1",
+        "authentication": "none",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "webhookId": "cb7e6390-1370-41b5-82fc-4e3dca1c1d6c"
+    },
+    {
+      "id": "e0fb62ab-c9df-4d38-8ff0-dc86d6dab122",
+      "name": "Normalizar ticket del gateway",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.5,
+      "position": [
+        272,
+        320
+      ],
+      "parameters": {
+        "mode": "manual",
+        "assignments": {
+          "assignments": [
+            {
+              "id": "ticket",
+              "name": "ticket",
+              "value": "={{ $json.body?.ticket ?? $json.ticket ?? \"\" }}",
+              "type": "string"
+            }
+          ]
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "53f9b1c9-f9fb-4488-a854-9c1eb72affb3",
+      "name": "Verificar ticket y cargar contexto",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "position": [
+        496,
+        320
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "http://127.0.0.1:4173/internal/agent/prepare",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ticket:$json.ticket}) }}",
+        "options": {
+          "timeout": 12000
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "5314a075-1a66-446d-8565-d63e3cf60315",
+      "name": "Contexto autorizado",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.4,
+      "position": [
+        752,
+        192
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "leftValue": "={{ $json.ok === true }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "5534684f-5b96-43f3-887f-bf7a2c2ace76",
+      "name": "Necesita interpretacion del modelo",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.4,
+      "position": [
+        976,
+        96
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "leftValue": "={{ $json.requires_model === true }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "86c53b9d-14c5-42b8-9853-f033a6ba0394",
+      "name": "Modelo gratuito - Clasificar y redactar",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "position": [
+        1248,
+        128
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "https://openrouter.ai/api/v1/chat/completions",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "openRouterApi",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($(\"Verificar ticket y cargar contexto\").first().json.body) }}",
+        "options": {
+          "timeout": 14000
+        }
+      },
+      "onError": "continueRegularOutput",
+      "credentials": {
+        "openRouterApi": {
+          "name": "OpenRouter - configurar al importar"
+        }
+      }
+    },
+    {
+      "id": "fe7be86a-4021-4534-ab10-a2c951cdea13",
+      "name": "Validar contrato independiente del modelo",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1472,
+        128
+      ],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "language": "javaScript",
+        "jsCode": "const policy=(()=>{const module={exports:{}};'use strict';\n\n// These checks are server-side policy, not model instructions. No network or secret access.\nconst schema = {\"$schema\":\"https://json-schema.org/draft/2020-12/schema\",\"$id\":\"https://turismo-tropical.local/agent/decision-v1\",\"title\":\"Turismo Tropical bounded intent classifier\",\"type\":\"object\",\"additionalProperties\":false,\"required\":[\"schema_version\",\"section\",\"intent\",\"confidence\",\"next_step\",\"slots\",\"missing_fields\",\"acceptance_candidate\",\"reply\"],\"properties\":{\"schema_version\":{\"const\":\"tt-agent-v1\"},\"section\":{\"enum\":[\"inspiration\",\"national\",\"international\",\"getaways\",\"flights\",\"bookings\"]},\"intent\":{\"enum\":[\"greet\",\"search\",\"select_departure\",\"provide_details\",\"quote\",\"accept_booking\",\"my_booking\",\"payment_claim\",\"handoff\",\"out_of_scope\"]},\"confidence\":{\"type\":\"number\",\"minimum\":0,\"maximum\":1},\"next_step\":{\"enum\":[\"ask\",\"search_availability\",\"get_offer_details\",\"prepare_quote\",\"request_hold\",\"request_confirmation\",\"lookup_owned_booking\",\"handoff\",\"answer\"]},\"slots\":{\"type\":\"object\",\"additionalProperties\":false,\"required\":[\"destination\",\"origin\",\"departure_date\",\"return_date\",\"adults\",\"child_ages\",\"accommodation\",\"budget_minor\",\"currency\",\"name\",\"email\",\"phone\",\"booking_reference\",\"departure_id\",\"selection_index\"],\"properties\":{\"destination\":{\"type\":[\"string\",\"null\"],\"maxLength\":150},\"origin\":{\"type\":[\"string\",\"null\"],\"maxLength\":150},\"departure_date\":{\"type\":[\"string\",\"null\"],\"pattern\":\"^\\\\d{4}-\\\\d{2}-\\\\d{2}$\"},\"return_date\":{\"type\":[\"string\",\"null\"],\"pattern\":\"^\\\\d{4}-\\\\d{2}-\\\\d{2}$\"},\"adults\":{\"type\":[\"integer\",\"null\"],\"minimum\":1,\"maximum\":100},\"child_ages\":{\"type\":\"array\",\"maxItems\":100,\"items\":{\"type\":\"integer\",\"minimum\":0,\"maximum\":17}},\"accommodation\":{\"enum\":[\"single\",\"double_or_triple\",null]},\"budget_minor\":{\"type\":[\"integer\",\"null\"],\"minimum\":0,\"maximum\":1000000000000},\"currency\":{\"enum\":[\"COP\",\"USD\",\"EUR\",null]},\"name\":{\"type\":[\"string\",\"null\"],\"maxLength\":150},\"email\":{\"type\":[\"string\",\"null\"],\"maxLength\":180},\"phone\":{\"type\":[\"string\",\"null\"],\"maxLength\":30},\"booking_reference\":{\"type\":[\"string\",\"null\"],\"maxLength\":120},\"departure_id\":{\"type\":[\"string\",\"null\"],\"maxLength\":120},\"selection_index\":{\"type\":[\"integer\",\"null\"],\"minimum\":1,\"maximum\":10}}},\"missing_fields\":{\"type\":\"array\",\"maxItems\":10,\"uniqueItems\":true,\"items\":{\"enum\":[\"destination\",\"origin\",\"dates\",\"adults\",\"children_count\",\"child_ages\",\"accommodation\",\"budget_currency\",\"name\",\"contact\",\"consent\",\"offer_selection\",\"acceptance\",\"booking_reference\"]}},\"acceptance_candidate\":{\"enum\":[\"none\",\"uncertain\",\"explicit\"]},\"reply\":{\"type\":\"string\",\"maxLength\":1800}},\"x-security\":{\"model_output_is_untrusted\":true,\"confidence_never_grants_authority\":true,\"no_backend_action_or_payload_from_model\":true,\"mutations_built_by_deterministic_orchestrator\":true,\"acceptance_candidate_is_not_consent_evidence\":true,\"booking_success_requires_committed_backend_receipt\":true}};\nconst sections = new Set(schema.properties.section.enum);\nconst isObject = (value) => !!value && typeof value === 'object' && !Array.isArray(value);\nconst exactKeys = (value, allowed) => Object.keys(value).every((key) => allowed.includes(key));\nconst emptySlots = () =>\n  Object.fromEntries(schema.properties.slots.required.map((key) => [key, key === 'child_ages' ? [] : null]));\nconst canonicalText = (text) =>\n  String(text || '')\n    .normalize('NFD')\n    .replace(/[\\u0300-\\u036f]/g, '')\n    .toLowerCase()\n    .replace(/[¡!¿?.,;:]/g, ' ')\n    .replace(/\\s+/g, ' ')\n    .trim();\nconst isoDate = (value) =>\n  /^\\d{4}-\\d{2}-\\d{2}$/.test(value) &&\n  Number.isFinite(Date.parse(value + 'T12:00:00Z')) &&\n  new Date(value + 'T12:00:00Z').toISOString().slice(0, 10) === value;\nconst safeId = (value) => typeof value === 'string' && /^[A-Za-z0-9][A-Za-z0-9_.:@-]{0,119}$/.test(value);\n\nfunction checkNode(value, rule, path, errors) {\n  if (rule.const !== undefined && value !== rule.const) errors.push(path + ':const');\n  if (rule.enum && !rule.enum.includes(value)) errors.push(path + ':enum');\n  if (value === null) {\n    if (rule.type && !(Array.isArray(rule.type) ? rule.type.includes('null') : rule.type === 'null'))\n      errors.push(path + ':null');\n    return;\n  }\n  const allowedTypes = rule.type ? [].concat(rule.type) : [];\n  const typeMatches = (type) =>\n    type === 'object'\n      ? isObject(value)\n      : type === 'array'\n        ? Array.isArray(value)\n        : type === 'integer'\n          ? Number.isSafeInteger(value)\n          : type === 'number'\n            ? typeof value === 'number' && Number.isFinite(value)\n            : typeof value === type;\n  if (allowedTypes.length && !allowedTypes.some(typeMatches)) {\n    errors.push(path + ':type');\n    return;\n  }\n  if (typeof value === 'string') {\n    if (rule.maxLength !== undefined && value.length > rule.maxLength) errors.push(path + ':length');\n    if (rule.pattern && !new RegExp(rule.pattern).test(value)) errors.push(path + ':pattern');\n  }\n  if (\n    typeof value === 'number' &&\n    ((rule.minimum !== undefined && value < rule.minimum) ||\n      (rule.maximum !== undefined && value > rule.maximum))\n  )\n    errors.push(path + ':range');\n  if (Array.isArray(value)) {\n    if (rule.maxItems !== undefined && value.length > rule.maxItems) errors.push(path + ':items');\n    if (rule.uniqueItems && new Set(value.map((v) => JSON.stringify(v))).size !== value.length)\n      errors.push(path + ':duplicate');\n    if (rule.items)\n      value.forEach((item, index) => checkNode(item, rule.items, path + '[' + index + ']', errors));\n  }\n  if (isObject(value) && rule.properties) {\n    if (rule.additionalProperties === false && !exactKeys(value, Object.keys(rule.properties)))\n      errors.push(path + ':unknown_key');\n    for (const key of rule.required || [])\n      if (!Object.hasOwn(value, key)) errors.push(path + '.' + key + ':required');\n    for (const [key, item] of Object.entries(value))\n      if (rule.properties[key]) checkNode(item, rule.properties[key], path + '.' + key, errors);\n  }\n}\n\nfunction parseDecision(raw, trustedSection) {\n  if (!sections.has(trustedSection)) return { ok: false, errors: ['trusted_section:invalid'] };\n  let value;\n  try {\n    if (typeof raw === 'string') {\n      if (raw.length > 14000) return { ok: false, errors: ['response:too_large'] };\n      // No freeform prose or code evaluation; a single fenced JSON object may be unwrapped.\n      const text = raw.trim().replace(/^```(?:json)?\\s*([\\s\\S]*?)\\s*```$/i, '$1');\n      value = JSON.parse(text);\n    } else value = JSON.parse(JSON.stringify(raw));\n  } catch {\n    return { ok: false, errors: ['response:invalid_json'] };\n  }\n  const errors = [];\n  checkNode(value, schema, 'decision', errors);\n  if (!isObject(value)) return { ok: false, errors: errors.length ? errors : ['response:not_object'] };\n  if (value.section !== trustedSection) errors.push('section:context_mismatch');\n  if (isObject(value.slots)) {\n    for (const key of ['departure_date', 'return_date'])\n      if (value.slots[key] && !isoDate(value.slots[key])) errors.push('slots.' + key + ':invalid_date');\n    if (\n      value.slots.departure_date &&\n      value.slots.return_date &&\n      value.slots.return_date < value.slots.departure_date\n    )\n      errors.push('slots.dates:reversed');\n    if (value.slots.email && !/^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/.test(value.slots.email))\n      errors.push('slots.email:invalid');\n    // Do not silently add +57. Ask for a country code instead of storing guessed identity.\n    if (value.slots.phone && !/^\\+[1-9]\\d{7,14}$/.test(value.slots.phone))\n      errors.push('slots.phone:needs_country_code');\n    if (value.slots.departure_id && !safeId(value.slots.departure_id))\n      errors.push('slots.departure_id:invalid');\n  }\n  const draft = canonicalText(value.reply);\n  if (\n    /(?:tu|la|esta|esa) reserva (?:(?:ya|ha|se|quedo|esta|fue|sido)\\s+){0,4}(?:confirmada|realizada|lista|registrada con exito)/.test(\n      draft,\n    ) ||\n    /(?:pago|abono) (?:(?:ya|esta|fue|ha sido)\\s+){0,2}(?:aprobado|confirmado|recibido)/.test(draft)\n  )\n    errors.push('reply:transactional_claim');\n  // A user/model supplied action cannot bypass the adapter, even with valid-looking JSON.\n  if (errors.length) return { ok: false, errors: [...new Set(errors)] };\n  return { ok: true, value };\n}\n\nfunction fallbackDecision(context = {}) {\n  if (!sections.has(context.section)) throw new Error('A trusted section is required.');\n  let reply = '¿Qué destino te gustaría conocer y desde qué ciudad saldrías?';\n  let missing = ['destination', 'origin'];\n  const missingFields = Array.isArray(context.missing_fields)\n    ? context.missing_fields.filter((f) => schema.properties.missing_fields.items.enum.includes(f))\n    : [];\n  if (missingFields.includes('child_ages')) {\n    reply =\n      '¿Qué edades tendrán los menores al momento del viaje? Así puedo revisar la tarifa que corresponde.';\n    missing = ['child_ages'];\n  } else if (missingFields.includes('dates')) {\n    reply = '¿En qué fechas te gustaría viajar, o tienes flexibilidad para elegir una salida?';\n    missing = ['dates'];\n  } else if (missingFields.includes('adults')) {\n    reply = '¿Cuántos adultos viajarían y habrá menores en el grupo?';\n    missing = ['adults', 'children_count'];\n  } else if (missingFields.includes('contact')) {\n    reply = '¿A qué nombre registramos la solicitud y qué correo podemos usar para acompañarte con el plan?';\n    missing = ['name', 'contact'];\n  } else if (context.operation_pending === true) {\n    reply =\n      'Estoy comprobando el estado de tu solicitud para no duplicarla. Aún no puedo confirmar que la reserva haya quedado registrada.';\n    missing = [];\n  } else if (context.active_offer) {\n    reply =\n      '¿Quieres revisar esa propuesta o buscar una alternativa? Antes de reservar necesitamos confirmar la oferta y sus condiciones.';\n    missing = ['acceptance'];\n  }\n  if (context.backend_unavailable === true) {\n    reply =\n      'En este momento no puedo verificar los cupos. Puedo conservar tu solicitud para que un asesor la revise; todavía no hay una reserva confirmada.';\n    missing = [];\n  }\n  return {\n    schema_version: 'tt-agent-v1',\n    section: context.section,\n    intent: context.backend_unavailable ? 'handoff' : 'provide_details',\n    confidence: 0,\n    next_step: context.backend_unavailable ? 'handoff' : 'ask',\n    slots: emptySlots(),\n    missing_fields: missing,\n    acceptance_candidate: 'none',\n    reply,\n  };\n}\n\nfunction validateAcceptance(input) {\n  const reject = (reason) => ({ ok: false, reason });\n  if (!isObject(input) || !sections.has(input.section)) return reject('invalid_context');\n  const offer = input.active_offer;\n  if (\n    !isObject(offer) ||\n    offer.source !== 'backend' ||\n    offer.displayed !== true ||\n    offer.policy_presented !== true\n  )\n    return reject('offer_not_presented');\n  for (const key of ['session_id', 'conversation_id', 'section'])\n    if (!input[key] || input[key] !== offer[key]) return reject('context_mismatch');\n  if (\n    !safeId(input.message_id) ||\n    !safeId(offer.quote_id) ||\n    typeof offer.policy_version !== 'string' ||\n    !offer.policy_version\n  )\n    return reject('missing_evidence');\n  if (!safeId(offer.message_id) || input.last_assistant_message_id !== offer.message_id)\n    return reject('offer_not_last_presented');\n  if (\n    !Number.isSafeInteger(offer.total_minor) ||\n    offer.total_minor < 0 ||\n    !['COP', 'USD', 'EUR'].includes(offer.currency)\n  )\n    return reject('incomplete_price');\n  if (\n    !isoDate(offer.departure_date) ||\n    !isoDate(offer.return_date) ||\n    !Number.isSafeInteger(offer.travelers) ||\n    offer.travelers < 1\n  )\n    return reject('incomplete_offer');\n  const now = Number(input.now ?? Date.now()),\n    shownAt = Date.parse(offer.shown_at),\n    expiresAt = Date.parse(offer.expires_at);\n  if (\n    !Number.isFinite(now) ||\n    !Number.isFinite(shownAt) ||\n    !Number.isFinite(expiresAt) ||\n    shownAt > now + 300000 ||\n    now < shownAt ||\n    now >= expiresAt ||\n    now - shownAt > 15 * 60000\n  )\n    return reject('offer_stale');\n  if (\n    (input.current_quote_id && input.current_quote_id !== offer.quote_id) ||\n    (input.current_policy_version && input.current_policy_version !== offer.policy_version)\n  )\n    return reject('offer_changed');\n  if (input.current_offer_fingerprint && input.current_offer_fingerprint !== offer.fingerprint)\n    return reject('offer_changed');\n  const acceptedPhrases = new Set([\n    'si',\n    'si acepto',\n    'acepto',\n    'confirmo',\n    'si confirmo',\n    'confirmo la reserva',\n    'si confirmo la reserva',\n    'acepto la reserva',\n    'acepto esa reserva',\n    'si quiero reservar',\n    'quiero confirmar la reserva',\n    'acepto las condiciones y confirmo la reserva',\n  ]);\n  if (typeof input.message !== 'string' || /[¿?]/.test(input.message))\n    return reject('acceptance_is_question');\n  const text = canonicalText(input.message);\n  if (!acceptedPhrases.has(text)) return reject('acceptance_not_unambiguous');\n  return {\n    ok: true,\n    quote_id: offer.quote_id,\n    acceptance: {\n      accepted: true,\n      accepted_at: new Date(now).toISOString(),\n      reference: input.conversation_id + '/' + input.message_id,\n      policy_version: offer.policy_version,\n    },\n  };\n}\n\nfunction bookingReceipt(response, context = {}) {\n  if (context.backend_authenticated !== true || !sections.has(context.section))\n    return { ok: false, reason: 'untrusted_source' };\n  if (!isObject(response) || response.ok !== true || !isObject(response.data))\n    return { ok: false, reason: 'backend_error' };\n  if (context.request_id && response.request_id !== context.request_id)\n    return { ok: false, reason: 'operation_mismatch' };\n  const data = response.data;\n  if (\n    data.committed !== true ||\n    data.status !== 'confirmed' ||\n    !safeId(data.booking_id) ||\n    typeof data.reference !== 'string' ||\n    data.reference.length < 3 ||\n    data.reference.length > 120\n  )\n    return { ok: false, reason: 'not_confirmed' };\n  if (context.booking_id && data.booking_id !== context.booking_id)\n    return { ok: false, reason: 'booking_mismatch' };\n  if (\n    !Array.isArray(data.changes) ||\n    !data.changes.some(\n      (change) =>\n        change.entity === 'bookings' &&\n        change.id === data.booking_id &&\n        Number.isSafeInteger(change.version) &&\n        change.version >= 1,\n    )\n  )\n    return { ok: false, reason: 'missing_commit_evidence' };\n  return {\n    ok: true,\n    event: {\n      type: 'tt:booking-confirmed',\n      detail: {\n        booking: {\n          id: data.booking_id,\n          reference: data.reference,\n          status: 'confirmed',\n          customer_id: data.customer_id || null,\n          total_minor: data.total_minor ?? null,\n          currency: data.currency || null,\n        },\n        committed: true,\n        source: 'backend',\n        conversation_id: context.conversation_id,\n        section: context.section,\n      },\n    },\n    external_supplier_booking_created: data.external_supplier_booking_created === true,\n  };\n}\n\nfunction approvedKnowledge(records, now = Date.now()) {\n  if (!Array.isArray(records)) return [];\n  const allowedSources = new Set(['verified_backend', 'operator_review', 'official_source']);\n  return records\n    .filter(\n      (record) =>\n        isObject(record) &&\n        record.status === 'approved' &&\n        record.contains_personal_data === false &&\n        allowedSources.has(record.source_type) &&\n        typeof record.source_ref === 'string' &&\n        record.source_ref &&\n        typeof record.approved_by === 'string' &&\n        record.approved_by &&\n        Number.isFinite(Date.parse(record.approved_at)) &&\n        Date.parse(record.approved_at) <= now &&\n        Number.isFinite(Date.parse(record.expires_at)) &&\n        Date.parse(record.expires_at) > now &&\n        typeof record.answer === 'string' &&\n        record.answer.length <= 4000 &&\n        Number.isSafeInteger(record.version) &&\n        record.version >= 1,\n    )\n    .map((record) => ({\n      id: record.id,\n      question: record.question,\n      answer: record.answer,\n      section: record.section,\n      source_ref: record.source_ref,\n      version: record.version,\n      expires_at: record.expires_at,\n    }));\n}\n\nmodule.exports = {\n  parseDecision,\n  fallbackDecision,\n  validateAcceptance,\n  bookingReceipt,\n  approvedKnowledge,\n  emptySlots,\n};\n\nreturn module.exports;})();\nconst adapter=(()=>{const module={exports:{}};'use strict';\nconst {parseDecision,emptySlots}=policy;\nfunction parseModelDecision(raw,section){\n const full=parseDecision(raw,section);if(full.ok)return full;\n let value;try{value=JSON.parse(raw);}catch{return full;}\n const keys=['intent','destination','origin','adults','child_ages','selection_index','reply'];\n if(!value||typeof value!=='object'||Array.isArray(value)||Object.keys(value).length!==keys.length||!keys.every(k=>Object.prototype.hasOwnProperty.call(value,k)))return full;\n if(!['search','provide_details','handoff','out_of_scope','payment_claim'].includes(value.intent))return full;\n return parseDecision(JSON.stringify({schema_version:'tt-agent-v1',section,intent:value.intent,confidence:0.85,next_step:value.intent==='handoff'?'handoff':value.intent==='out_of_scope'?'answer':'ask',slots:{...emptySlots(),destination:value.destination,origin:value.origin,adults:value.adults,child_ages:value.child_ages,selection_index:value.selection_index},missing_fields:[],acceptance_candidate:'none',reply:value.reply}),section);\n}\nmodule.exports={parseModelDecision};\n\nreturn module.exports;})();\nconst context=$('Verificar ticket y cargar contexto').first().json;\nconst content=$json.choices?.[0]?.message?.content;\nconst parsed=adapter.parseModelDecision(typeof content==='string'?content:'',context.section);\nreturn [{json:{planner:parsed.ok?parsed.value:null,valid:parsed.ok,model:$json.model||null,validation_errors:parsed.ok?[]:parsed.errors}}];"
+      }
+    },
+    {
+      "id": "e9e84ff3-ee7e-4109-bfc4-69f75a2c100c",
+      "name": "Salida primaria utilizable",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.4,
+      "position": [
+        1728,
+        0
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "leftValue": "={{ $json.valid === true }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "41cfa29e-498b-417d-809e-5785d8cc5011",
+      "name": "Aplicar reglas y registrar con Apps Script",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "position": [
+        2528,
+        224
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "http://127.0.0.1:4173/internal/agent/complete",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ticket:$(\"Normalizar ticket del gateway\").first().json.ticket,planner:$json.planner ?? null}) }}",
+        "options": {
+          "timeout": 90000
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "cc05cc2a-2889-4cea-a7c9-4c010f68cc2e",
+      "name": "Modelo gratuito - Respaldo acotado",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "position": [
+        2000,
+        192
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "https://openrouter.ai/api/v1/chat/completions",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "openRouterApi",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($(\"Verificar ticket y cargar contexto\").first().json.fallback_body) }}",
+        "options": {
+          "timeout": 10000
+        }
+      },
+      "onError": "continueRegularOutput",
+      "credentials": {
+        "openRouterApi": {
+          "name": "OpenRouter - configurar al importar"
+        }
+      }
+    },
+    {
+      "id": "c088da28-949c-4676-b280-1a4a4b9ca7c8",
+      "name": "Validar respaldo o pedir aclaracion",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2224,
+        192
+      ],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "language": "javaScript",
+        "jsCode": "const policy=(()=>{const module={exports:{}};'use strict';\n\n// These checks are server-side policy, not model instructions. No network or secret access.\nconst schema = {\"$schema\":\"https://json-schema.org/draft/2020-12/schema\",\"$id\":\"https://turismo-tropical.local/agent/decision-v1\",\"title\":\"Turismo Tropical bounded intent classifier\",\"type\":\"object\",\"additionalProperties\":false,\"required\":[\"schema_version\",\"section\",\"intent\",\"confidence\",\"next_step\",\"slots\",\"missing_fields\",\"acceptance_candidate\",\"reply\"],\"properties\":{\"schema_version\":{\"const\":\"tt-agent-v1\"},\"section\":{\"enum\":[\"inspiration\",\"national\",\"international\",\"getaways\",\"flights\",\"bookings\"]},\"intent\":{\"enum\":[\"greet\",\"search\",\"select_departure\",\"provide_details\",\"quote\",\"accept_booking\",\"my_booking\",\"payment_claim\",\"handoff\",\"out_of_scope\"]},\"confidence\":{\"type\":\"number\",\"minimum\":0,\"maximum\":1},\"next_step\":{\"enum\":[\"ask\",\"search_availability\",\"get_offer_details\",\"prepare_quote\",\"request_hold\",\"request_confirmation\",\"lookup_owned_booking\",\"handoff\",\"answer\"]},\"slots\":{\"type\":\"object\",\"additionalProperties\":false,\"required\":[\"destination\",\"origin\",\"departure_date\",\"return_date\",\"adults\",\"child_ages\",\"accommodation\",\"budget_minor\",\"currency\",\"name\",\"email\",\"phone\",\"booking_reference\",\"departure_id\",\"selection_index\"],\"properties\":{\"destination\":{\"type\":[\"string\",\"null\"],\"maxLength\":150},\"origin\":{\"type\":[\"string\",\"null\"],\"maxLength\":150},\"departure_date\":{\"type\":[\"string\",\"null\"],\"pattern\":\"^\\\\d{4}-\\\\d{2}-\\\\d{2}$\"},\"return_date\":{\"type\":[\"string\",\"null\"],\"pattern\":\"^\\\\d{4}-\\\\d{2}-\\\\d{2}$\"},\"adults\":{\"type\":[\"integer\",\"null\"],\"minimum\":1,\"maximum\":100},\"child_ages\":{\"type\":\"array\",\"maxItems\":100,\"items\":{\"type\":\"integer\",\"minimum\":0,\"maximum\":17}},\"accommodation\":{\"enum\":[\"single\",\"double_or_triple\",null]},\"budget_minor\":{\"type\":[\"integer\",\"null\"],\"minimum\":0,\"maximum\":1000000000000},\"currency\":{\"enum\":[\"COP\",\"USD\",\"EUR\",null]},\"name\":{\"type\":[\"string\",\"null\"],\"maxLength\":150},\"email\":{\"type\":[\"string\",\"null\"],\"maxLength\":180},\"phone\":{\"type\":[\"string\",\"null\"],\"maxLength\":30},\"booking_reference\":{\"type\":[\"string\",\"null\"],\"maxLength\":120},\"departure_id\":{\"type\":[\"string\",\"null\"],\"maxLength\":120},\"selection_index\":{\"type\":[\"integer\",\"null\"],\"minimum\":1,\"maximum\":10}}},\"missing_fields\":{\"type\":\"array\",\"maxItems\":10,\"uniqueItems\":true,\"items\":{\"enum\":[\"destination\",\"origin\",\"dates\",\"adults\",\"children_count\",\"child_ages\",\"accommodation\",\"budget_currency\",\"name\",\"contact\",\"consent\",\"offer_selection\",\"acceptance\",\"booking_reference\"]}},\"acceptance_candidate\":{\"enum\":[\"none\",\"uncertain\",\"explicit\"]},\"reply\":{\"type\":\"string\",\"maxLength\":1800}},\"x-security\":{\"model_output_is_untrusted\":true,\"confidence_never_grants_authority\":true,\"no_backend_action_or_payload_from_model\":true,\"mutations_built_by_deterministic_orchestrator\":true,\"acceptance_candidate_is_not_consent_evidence\":true,\"booking_success_requires_committed_backend_receipt\":true}};\nconst sections = new Set(schema.properties.section.enum);\nconst isObject = (value) => !!value && typeof value === 'object' && !Array.isArray(value);\nconst exactKeys = (value, allowed) => Object.keys(value).every((key) => allowed.includes(key));\nconst emptySlots = () =>\n  Object.fromEntries(schema.properties.slots.required.map((key) => [key, key === 'child_ages' ? [] : null]));\nconst canonicalText = (text) =>\n  String(text || '')\n    .normalize('NFD')\n    .replace(/[\\u0300-\\u036f]/g, '')\n    .toLowerCase()\n    .replace(/[¡!¿?.,;:]/g, ' ')\n    .replace(/\\s+/g, ' ')\n    .trim();\nconst isoDate = (value) =>\n  /^\\d{4}-\\d{2}-\\d{2}$/.test(value) &&\n  Number.isFinite(Date.parse(value + 'T12:00:00Z')) &&\n  new Date(value + 'T12:00:00Z').toISOString().slice(0, 10) === value;\nconst safeId = (value) => typeof value === 'string' && /^[A-Za-z0-9][A-Za-z0-9_.:@-]{0,119}$/.test(value);\n\nfunction checkNode(value, rule, path, errors) {\n  if (rule.const !== undefined && value !== rule.const) errors.push(path + ':const');\n  if (rule.enum && !rule.enum.includes(value)) errors.push(path + ':enum');\n  if (value === null) {\n    if (rule.type && !(Array.isArray(rule.type) ? rule.type.includes('null') : rule.type === 'null'))\n      errors.push(path + ':null');\n    return;\n  }\n  const allowedTypes = rule.type ? [].concat(rule.type) : [];\n  const typeMatches = (type) =>\n    type === 'object'\n      ? isObject(value)\n      : type === 'array'\n        ? Array.isArray(value)\n        : type === 'integer'\n          ? Number.isSafeInteger(value)\n          : type === 'number'\n            ? typeof value === 'number' && Number.isFinite(value)\n            : typeof value === type;\n  if (allowedTypes.length && !allowedTypes.some(typeMatches)) {\n    errors.push(path + ':type');\n    return;\n  }\n  if (typeof value === 'string') {\n    if (rule.maxLength !== undefined && value.length > rule.maxLength) errors.push(path + ':length');\n    if (rule.pattern && !new RegExp(rule.pattern).test(value)) errors.push(path + ':pattern');\n  }\n  if (\n    typeof value === 'number' &&\n    ((rule.minimum !== undefined && value < rule.minimum) ||\n      (rule.maximum !== undefined && value > rule.maximum))\n  )\n    errors.push(path + ':range');\n  if (Array.isArray(value)) {\n    if (rule.maxItems !== undefined && value.length > rule.maxItems) errors.push(path + ':items');\n    if (rule.uniqueItems && new Set(value.map((v) => JSON.stringify(v))).size !== value.length)\n      errors.push(path + ':duplicate');\n    if (rule.items)\n      value.forEach((item, index) => checkNode(item, rule.items, path + '[' + index + ']', errors));\n  }\n  if (isObject(value) && rule.properties) {\n    if (rule.additionalProperties === false && !exactKeys(value, Object.keys(rule.properties)))\n      errors.push(path + ':unknown_key');\n    for (const key of rule.required || [])\n      if (!Object.hasOwn(value, key)) errors.push(path + '.' + key + ':required');\n    for (const [key, item] of Object.entries(value))\n      if (rule.properties[key]) checkNode(item, rule.properties[key], path + '.' + key, errors);\n  }\n}\n\nfunction parseDecision(raw, trustedSection) {\n  if (!sections.has(trustedSection)) return { ok: false, errors: ['trusted_section:invalid'] };\n  let value;\n  try {\n    if (typeof raw === 'string') {\n      if (raw.length > 14000) return { ok: false, errors: ['response:too_large'] };\n      // No freeform prose or code evaluation; a single fenced JSON object may be unwrapped.\n      const text = raw.trim().replace(/^```(?:json)?\\s*([\\s\\S]*?)\\s*```$/i, '$1');\n      value = JSON.parse(text);\n    } else value = JSON.parse(JSON.stringify(raw));\n  } catch {\n    return { ok: false, errors: ['response:invalid_json'] };\n  }\n  const errors = [];\n  checkNode(value, schema, 'decision', errors);\n  if (!isObject(value)) return { ok: false, errors: errors.length ? errors : ['response:not_object'] };\n  if (value.section !== trustedSection) errors.push('section:context_mismatch');\n  if (isObject(value.slots)) {\n    for (const key of ['departure_date', 'return_date'])\n      if (value.slots[key] && !isoDate(value.slots[key])) errors.push('slots.' + key + ':invalid_date');\n    if (\n      value.slots.departure_date &&\n      value.slots.return_date &&\n      value.slots.return_date < value.slots.departure_date\n    )\n      errors.push('slots.dates:reversed');\n    if (value.slots.email && !/^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/.test(value.slots.email))\n      errors.push('slots.email:invalid');\n    // Do not silently add +57. Ask for a country code instead of storing guessed identity.\n    if (value.slots.phone && !/^\\+[1-9]\\d{7,14}$/.test(value.slots.phone))\n      errors.push('slots.phone:needs_country_code');\n    if (value.slots.departure_id && !safeId(value.slots.departure_id))\n      errors.push('slots.departure_id:invalid');\n  }\n  const draft = canonicalText(value.reply);\n  if (\n    /(?:tu|la|esta|esa) reserva (?:(?:ya|ha|se|quedo|esta|fue|sido)\\s+){0,4}(?:confirmada|realizada|lista|registrada con exito)/.test(\n      draft,\n    ) ||\n    /(?:pago|abono) (?:(?:ya|esta|fue|ha sido)\\s+){0,2}(?:aprobado|confirmado|recibido)/.test(draft)\n  )\n    errors.push('reply:transactional_claim');\n  // A user/model supplied action cannot bypass the adapter, even with valid-looking JSON.\n  if (errors.length) return { ok: false, errors: [...new Set(errors)] };\n  return { ok: true, value };\n}\n\nfunction fallbackDecision(context = {}) {\n  if (!sections.has(context.section)) throw new Error('A trusted section is required.');\n  let reply = '¿Qué destino te gustaría conocer y desde qué ciudad saldrías?';\n  let missing = ['destination', 'origin'];\n  const missingFields = Array.isArray(context.missing_fields)\n    ? context.missing_fields.filter((f) => schema.properties.missing_fields.items.enum.includes(f))\n    : [];\n  if (missingFields.includes('child_ages')) {\n    reply =\n      '¿Qué edades tendrán los menores al momento del viaje? Así puedo revisar la tarifa que corresponde.';\n    missing = ['child_ages'];\n  } else if (missingFields.includes('dates')) {\n    reply = '¿En qué fechas te gustaría viajar, o tienes flexibilidad para elegir una salida?';\n    missing = ['dates'];\n  } else if (missingFields.includes('adults')) {\n    reply = '¿Cuántos adultos viajarían y habrá menores en el grupo?';\n    missing = ['adults', 'children_count'];\n  } else if (missingFields.includes('contact')) {\n    reply = '¿A qué nombre registramos la solicitud y qué correo podemos usar para acompañarte con el plan?';\n    missing = ['name', 'contact'];\n  } else if (context.operation_pending === true) {\n    reply =\n      'Estoy comprobando el estado de tu solicitud para no duplicarla. Aún no puedo confirmar que la reserva haya quedado registrada.';\n    missing = [];\n  } else if (context.active_offer) {\n    reply =\n      '¿Quieres revisar esa propuesta o buscar una alternativa? Antes de reservar necesitamos confirmar la oferta y sus condiciones.';\n    missing = ['acceptance'];\n  }\n  if (context.backend_unavailable === true) {\n    reply =\n      'En este momento no puedo verificar los cupos. Puedo conservar tu solicitud para que un asesor la revise; todavía no hay una reserva confirmada.';\n    missing = [];\n  }\n  return {\n    schema_version: 'tt-agent-v1',\n    section: context.section,\n    intent: context.backend_unavailable ? 'handoff' : 'provide_details',\n    confidence: 0,\n    next_step: context.backend_unavailable ? 'handoff' : 'ask',\n    slots: emptySlots(),\n    missing_fields: missing,\n    acceptance_candidate: 'none',\n    reply,\n  };\n}\n\nfunction validateAcceptance(input) {\n  const reject = (reason) => ({ ok: false, reason });\n  if (!isObject(input) || !sections.has(input.section)) return reject('invalid_context');\n  const offer = input.active_offer;\n  if (\n    !isObject(offer) ||\n    offer.source !== 'backend' ||\n    offer.displayed !== true ||\n    offer.policy_presented !== true\n  )\n    return reject('offer_not_presented');\n  for (const key of ['session_id', 'conversation_id', 'section'])\n    if (!input[key] || input[key] !== offer[key]) return reject('context_mismatch');\n  if (\n    !safeId(input.message_id) ||\n    !safeId(offer.quote_id) ||\n    typeof offer.policy_version !== 'string' ||\n    !offer.policy_version\n  )\n    return reject('missing_evidence');\n  if (!safeId(offer.message_id) || input.last_assistant_message_id !== offer.message_id)\n    return reject('offer_not_last_presented');\n  if (\n    !Number.isSafeInteger(offer.total_minor) ||\n    offer.total_minor < 0 ||\n    !['COP', 'USD', 'EUR'].includes(offer.currency)\n  )\n    return reject('incomplete_price');\n  if (\n    !isoDate(offer.departure_date) ||\n    !isoDate(offer.return_date) ||\n    !Number.isSafeInteger(offer.travelers) ||\n    offer.travelers < 1\n  )\n    return reject('incomplete_offer');\n  const now = Number(input.now ?? Date.now()),\n    shownAt = Date.parse(offer.shown_at),\n    expiresAt = Date.parse(offer.expires_at);\n  if (\n    !Number.isFinite(now) ||\n    !Number.isFinite(shownAt) ||\n    !Number.isFinite(expiresAt) ||\n    shownAt > now + 300000 ||\n    now < shownAt ||\n    now >= expiresAt ||\n    now - shownAt > 15 * 60000\n  )\n    return reject('offer_stale');\n  if (\n    (input.current_quote_id && input.current_quote_id !== offer.quote_id) ||\n    (input.current_policy_version && input.current_policy_version !== offer.policy_version)\n  )\n    return reject('offer_changed');\n  if (input.current_offer_fingerprint && input.current_offer_fingerprint !== offer.fingerprint)\n    return reject('offer_changed');\n  const acceptedPhrases = new Set([\n    'si',\n    'si acepto',\n    'acepto',\n    'confirmo',\n    'si confirmo',\n    'confirmo la reserva',\n    'si confirmo la reserva',\n    'acepto la reserva',\n    'acepto esa reserva',\n    'si quiero reservar',\n    'quiero confirmar la reserva',\n    'acepto las condiciones y confirmo la reserva',\n  ]);\n  if (typeof input.message !== 'string' || /[¿?]/.test(input.message))\n    return reject('acceptance_is_question');\n  const text = canonicalText(input.message);\n  if (!acceptedPhrases.has(text)) return reject('acceptance_not_unambiguous');\n  return {\n    ok: true,\n    quote_id: offer.quote_id,\n    acceptance: {\n      accepted: true,\n      accepted_at: new Date(now).toISOString(),\n      reference: input.conversation_id + '/' + input.message_id,\n      policy_version: offer.policy_version,\n    },\n  };\n}\n\nfunction bookingReceipt(response, context = {}) {\n  if (context.backend_authenticated !== true || !sections.has(context.section))\n    return { ok: false, reason: 'untrusted_source' };\n  if (!isObject(response) || response.ok !== true || !isObject(response.data))\n    return { ok: false, reason: 'backend_error' };\n  if (context.request_id && response.request_id !== context.request_id)\n    return { ok: false, reason: 'operation_mismatch' };\n  const data = response.data;\n  if (\n    data.committed !== true ||\n    data.status !== 'confirmed' ||\n    !safeId(data.booking_id) ||\n    typeof data.reference !== 'string' ||\n    data.reference.length < 3 ||\n    data.reference.length > 120\n  )\n    return { ok: false, reason: 'not_confirmed' };\n  if (context.booking_id && data.booking_id !== context.booking_id)\n    return { ok: false, reason: 'booking_mismatch' };\n  if (\n    !Array.isArray(data.changes) ||\n    !data.changes.some(\n      (change) =>\n        change.entity === 'bookings' &&\n        change.id === data.booking_id &&\n        Number.isSafeInteger(change.version) &&\n        change.version >= 1,\n    )\n  )\n    return { ok: false, reason: 'missing_commit_evidence' };\n  return {\n    ok: true,\n    event: {\n      type: 'tt:booking-confirmed',\n      detail: {\n        booking: {\n          id: data.booking_id,\n          reference: data.reference,\n          status: 'confirmed',\n          customer_id: data.customer_id || null,\n          total_minor: data.total_minor ?? null,\n          currency: data.currency || null,\n        },\n        committed: true,\n        source: 'backend',\n        conversation_id: context.conversation_id,\n        section: context.section,\n      },\n    },\n    external_supplier_booking_created: data.external_supplier_booking_created === true,\n  };\n}\n\nfunction approvedKnowledge(records, now = Date.now()) {\n  if (!Array.isArray(records)) return [];\n  const allowedSources = new Set(['verified_backend', 'operator_review', 'official_source']);\n  return records\n    .filter(\n      (record) =>\n        isObject(record) &&\n        record.status === 'approved' &&\n        record.contains_personal_data === false &&\n        allowedSources.has(record.source_type) &&\n        typeof record.source_ref === 'string' &&\n        record.source_ref &&\n        typeof record.approved_by === 'string' &&\n        record.approved_by &&\n        Number.isFinite(Date.parse(record.approved_at)) &&\n        Date.parse(record.approved_at) <= now &&\n        Number.isFinite(Date.parse(record.expires_at)) &&\n        Date.parse(record.expires_at) > now &&\n        typeof record.answer === 'string' &&\n        record.answer.length <= 4000 &&\n        Number.isSafeInteger(record.version) &&\n        record.version >= 1,\n    )\n    .map((record) => ({\n      id: record.id,\n      question: record.question,\n      answer: record.answer,\n      section: record.section,\n      source_ref: record.source_ref,\n      version: record.version,\n      expires_at: record.expires_at,\n    }));\n}\n\nmodule.exports = {\n  parseDecision,\n  fallbackDecision,\n  validateAcceptance,\n  bookingReceipt,\n  approvedKnowledge,\n  emptySlots,\n};\n\nreturn module.exports;})();\nconst adapter=(()=>{const module={exports:{}};'use strict';\nconst {parseDecision,emptySlots}=policy;\nfunction parseModelDecision(raw,section){\n const full=parseDecision(raw,section);if(full.ok)return full;\n let value;try{value=JSON.parse(raw);}catch{return full;}\n const keys=['intent','destination','origin','adults','child_ages','selection_index','reply'];\n if(!value||typeof value!=='object'||Array.isArray(value)||Object.keys(value).length!==keys.length||!keys.every(k=>Object.prototype.hasOwnProperty.call(value,k)))return full;\n if(!['search','provide_details','handoff','out_of_scope','payment_claim'].includes(value.intent))return full;\n return parseDecision(JSON.stringify({schema_version:'tt-agent-v1',section,intent:value.intent,confidence:0.85,next_step:value.intent==='handoff'?'handoff':value.intent==='out_of_scope'?'answer':'ask',slots:{...emptySlots(),destination:value.destination,origin:value.origin,adults:value.adults,child_ages:value.child_ages,selection_index:value.selection_index},missing_fields:[],acceptance_candidate:'none',reply:value.reply}),section);\n}\nmodule.exports={parseModelDecision};\n\nreturn module.exports;})();\nconst context=$('Verificar ticket y cargar contexto').first().json;\nconst content=$json.choices?.[0]?.message?.content;\nconst parsed=adapter.parseModelDecision(typeof content==='string'?content:'',context.section);\nreturn [{json:{planner:parsed.ok?parsed.value:null,valid:parsed.ok,model:$json.model||null,validation_errors:parsed.ok?[]:parsed.errors}}];"
+      }
+    },
+    {
+      "id": "3cf83f47-6664-4bff-96cf-ffcad54b67ad",
+      "name": "Conservar decision determinista",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.5,
+      "position": [
+        2112,
+        272
+      ],
+      "parameters": {
+        "mode": "raw",
+        "jsonOutput": "{\"planner\":null,\"deterministic\":true}",
+        "options": {}
+      }
+    },
+    {
+      "id": "2b830227-06df-459f-9550-4b5dc40c5407",
+      "name": "Rechazar ticket sin exponer datos",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.5,
+      "position": [
+        976,
+        288
+      ],
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "{\"ok\":false,\"error\":{\"code\":\"UNAUTHORIZED\",\"message\":\"Ticket no valido o vencido.\",\"retryable\":false}}",
+        "options": {
+          "responseCode": 401
+        }
+      }
+    },
+    {
+      "id": "115d1336-9d75-4310-aded-56397c8f9ba7",
+      "name": "Responder al gateway",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.5,
+      "position": [
+        2752,
+        224
+      ],
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ $json }}",
+        "options": {
+          "responseCode": 200
+        }
+      }
+    },
+    {
+      "id": "5c32b5b8-5436-4ca7-9edd-a42735015eff",
+      "name": "Sticky Note af058362",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        1120,
+        320
+      ],
+      "parameters": {
+        "content": "## Turismo Tropical · Agente web\n\nReutiliza OpenRouter de los otros flujos. Modelos gratuitos configurados en el gateway privado.\n\n1. El navegador nunca recibe claves Apps Script.\n2. Ticket corto y contexto aislado por seccion.\n3. El modelo propone; el controlador valida y registra.\n4. Reservas, alertas y confeti solo tras confirmacion real.\n5. Base de experiencia revisada; no entrena pesos ni autopublica datos.\n\nGateway en el mismo host: 127.0.0.1:4173. Configuracion privada y guia en el proyecto Turismo Tropical.",
+        "width": 620,
+        "height": 430
+      }
+    }
+  ],
+  "connections": {
+    "Entrada web Turismo Tropical": {
+      "main": [
+        [
+          {
+            "node": "Normalizar ticket del gateway",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Normalizar ticket del gateway": {
+      "main": [
+        [
+          {
+            "node": "Verificar ticket y cargar contexto",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Verificar ticket y cargar contexto": {
+      "main": [
+        [
+          {
+            "node": "Contexto autorizado",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Contexto autorizado": {
+      "main": [
+        [
+          {
+            "node": "Necesita interpretacion del modelo",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Rechazar ticket sin exponer datos",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Necesita interpretacion del modelo": {
+      "main": [
+        [
+          {
+            "node": "Modelo gratuito - Clasificar y redactar",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Conservar decision determinista",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Validar contrato independiente del modelo": {
+      "main": [
+        [
+          {
+            "node": "Salida primaria utilizable",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Salida primaria utilizable": {
+      "main": [
+        [
+          {
+            "node": "Aplicar reglas y registrar con Apps Script",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Modelo gratuito - Respaldo acotado",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Aplicar reglas y registrar con Apps Script": {
+      "main": [
+        [
+          {
+            "node": "Responder al gateway",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Validar respaldo o pedir aclaracion": {
+      "main": [
+        [
+          {
+            "node": "Aplicar reglas y registrar con Apps Script",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Conservar decision determinista": {
+      "main": [
+        [
+          {
+            "node": "Aplicar reglas y registrar con Apps Script",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Modelo gratuito - Clasificar y redactar": {
+      "main": [
+        [
+          {
+            "node": "Validar contrato independiente del modelo",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Modelo gratuito - Respaldo acotado": {
+      "main": [
+        [
+          {
+            "node": "Validar respaldo o pedir aclaracion",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "nodeGroups": [
+    {
+      "id": "ceb5354c-6be3-4de1-b7f6-7a018bf519c2",
+      "name": "Entrada verificada",
+      "nodeNames": [
+        "Normalizar ticket del gateway",
+        "Verificar ticket y cargar contexto"
+      ],
+      "description": "Normaliza y verifica un ticket privado antes de procesar el contexto."
+    },
+    {
+      "id": "c8f68dcb-e907-4f54-93d4-ee40eeb528fb",
+      "name": "Atencion y registro comprobado",
+      "nodeNames": [
+        "Necesita interpretacion del modelo",
+        "Modelo gratuito - Clasificar y redactar",
+        "Validar contrato independiente del modelo",
+        "Salida primaria utilizable",
+        "Modelo gratuito - Respaldo acotado",
+        "Validar respaldo o pedir aclaracion",
+        "Conservar decision determinista",
+        "Aplicar reglas y registrar con Apps Script",
+        "Responder al gateway"
+      ],
+      "description": "Modelos gratuitos, validación estricta, reglas de reserva y respuesta comprobada."
+    }
+  ],
+  "settings": {
+    "timezone": "America/Bogota",
+    "executionTimeout": 150,
+    "saveDataErrorExecution": "none",
+    "saveDataSuccessExecution": "none",
+    "saveManualExecutions": false,
+    "executionOrder": "v1",
+    "availableInMCP": true
+  },
+  "active": false
+}

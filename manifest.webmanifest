@@ -1,0 +1,27 @@
+{
+  "id": "./turismo-tropical",
+  "name": "Turismo Tropical · Agencia",
+  "short_name": "Tropical",
+  "description": "Tu agencia de viajes y tus próximas historias, siempre a la mano.",
+  "lang": "es-CO",
+  "start_url": "./admin.html?source=pwa",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#f4f7fb",
+  "theme_color": "#07517c",
+  "orientation": "any",
+  "icons": [
+    { "src": "assets/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "assets/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "assets/icon-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ],
+  "shortcuts": [
+    {
+      "name": "Mi agencia",
+      "url": "./admin.html",
+      "icons": [{ "src": "assets/icon-192.png", "sizes": "192x192" }]
+    },
+    { "name": "Solicitudes de viaje", "url": "./admin.html#requests" },
+    { "name": "Asistente de viajes", "url": "./index.html" }
+  ]
+}

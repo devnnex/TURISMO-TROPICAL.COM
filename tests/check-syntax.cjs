@@ -12,6 +12,7 @@ for (const file of [
   'chat-experience.js',
   'integration/travel-discovery.cjs',
   'integration/job-runner.cjs',
+  'integration/conversation-buffer.cjs',
   'admin-assistant.js',
   'pwa.js',
   'notification-center.js',

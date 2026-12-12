@@ -20,6 +20,8 @@ En la fase de inspiración el modelo redacta en lenguaje natural, utilizando mem
 
 `POST /internal/agent/complete` recibe `{ticket,planner}`. Verifica el contrato, aplica reglas, firma operaciones de Apps Script y persiste la respuesta. El modelo no puede elegir acciones arbitrarias del backend. Confirmar exige una oferta presentada, vigente, en la conversación correcta, sin cambios pendientes y con aceptación contextual.
 
+La fase de inspiración usa `ConversationBuffer`: el acuse inicial significa conservación duradera en el gateway, y la creación de la conversación en Google se solapa con la inferencia. El cierre del turno confirma en Google el lote de usuario y asistente. Si se pasa a una cotización, el historial pendiente se confirma antes de construir operaciones financieras. Los historiales anteriores se migran comprobando su sesión y sin perder el mensaje nuevo.
+
 `/api/events` entrega actualizaciones por sesión. El propietario autenticado recibe los eventos de la agencia. `sync.pull` recupera eventos perdidos tras una desconexión. La rapidez de la interfaz no significa que Google o el modelo hayan terminado la operación.
 
 ## Operación

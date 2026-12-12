@@ -1,0 +1,21 @@
+'use strict';
+const assert=require('node:assert/strict'),fs=require('node:fs'),os=require('node:os'),path=require('node:path');
+const {Store}=require('../integration/store.cjs'),{Controller}=require('../integration/controller.cjs'),{createRuntime}=require('./apps-script-mock.cjs');
+(async()=>{
+ const dir=fs.mkdtempSync(path.join(os.tmpdir(),'tt-buffer-controller-')),store=new Store(path.join(dir,'test.sqlite')),rt=createRuntime();rt.state.clock=Date.now();rt.call('instalarTurismoTropical');
+ let release;const gate=new Promise(r=>release=r),calls=[];let block=true;
+ const c=new Controller({store,config:()=>({model:'test',fallbackModel:'test-fallback'}),backendCall:async(a,p,id,role)=>{calls.push({a,p});if(a==='conversations.upsert'&&block)await gate;rt.state.clock=Date.now();return rt.post(a,p,{id,role});}});
+ const owner='owner-buffer-test',cid='conversation-buffer-test';
+ try{
+  const meta=await c.metadata(owner,{id:cid,section:'inspiration'},'metadata-buffer-test');assert.equal(meta.record.serverVersion,1);assert.equal(rt.records('conversations').length,0,'metadata acknowledgment must not wait on Google');
+  await c.append(owner,cid,'inspiration',[{external_id:'user-buffer-one',role:'user',content:'naturaleza, desde barrancabermeja, 2 viajamos, presupuesto 3 millones de pesos',sent_at:new Date().toISOString()}],'append-buffer-test');
+  const job=store.addJob('job-buffer-test',owner,cid,{section:'inspiration',user_message_id:'user-buffer-one',createdAt:new Date().toISOString()});const prepared=await c.prepare(job);assert(prepared.exploration);assert.equal(rt.records('conversations').length,0,'model context can be prepared while Google initializes');
+  const completing=c.complete(job,null);let done=false;completing.then(()=>done=true);await new Promise(r=>setTimeout(r,5));assert(!done,'the final reply still requires its Google receipt');block=false;release();const result=await completing;
+  assert(result.ok);assert.equal(rt.records('messages').length,2);assert.equal(calls.filter(r=>r.a==='messages.append').length,1,'user and assistant share one Google append');assert.equal(calls.filter(r=>r.a==='records.get').length,0);assert(result.data.updates[0].version>meta.record.serverVersion);
+  console.log('PASS Model preparation overlaps Google initialization; user and assistant persist in one acknowledged batch');
+  const previous=store.record(owner,'conversations',cid);delete previous.buffered;store.saveRecord(owner,'conversations',previous,previous.serverVersion);store.set('buffer-init:'+cid,null);store.set('sent:'+cid,{});
+  await c.append(owner,cid,'inspiration',[{external_id:'user-buffer-two',role:'user',content:'Los tres millones son para los dos. Cuatro días en enero, dos adultos y no van menores.',sent_at:new Date().toISOString()}],'append-legacy-test');
+  const next=store.addJob('job-legacy-test',owner,cid,{section:'inspiration',user_message_id:'user-buffer-two',createdAt:new Date().toISOString()});await c.prepare(next);await c.complete(next,null);assert.equal(rt.records('messages').length,4);assert.equal(new Set(rt.records('messages').map(m=>m.external_id)).size,4);assert.equal(rt.records('bookings').length,0);
+  console.log('PASS Legacy conversations migrate without losing the new user message, duplicating history or creating a booking');
+ }finally{release();store.close();fs.rmSync(dir,{recursive:true,force:true});}
+})().catch(e=>{console.error(e);process.exitCode=1;});

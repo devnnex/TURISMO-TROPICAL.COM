@@ -41,6 +41,8 @@ Modelo primario configurado: `google/gemma-4-31b-it:free`. Secundario: `liquid/l
 
 El presupuesto “tres millones” se conserva en unidades monetarias menores y se aclara si es total o por persona. “Dos viajeros” no implica dos adultos. Las ideas geográficas no se presentan como paquetes publicados. Si el proveedor tarda, una respuesta guiada utiliza esos mismos hechos; no se reemplaza por un ejemplo genérico.
 
+En inspiración, el gateway conserva primero el mensaje en SQLite y prepara al asistente mientras Google crea la conversación. El mensaje del viajero y la respuesta se envían a Sheets en un mismo lote antes de entregar la respuesta final. El buffer persiste identificadores, contenido y marcas de tiempo para recuperarse de interrupciones. Las operaciones de cotización y reserva siguen esperando las comprobaciones del backend.
+
 En **Asistente IA**, el propietario puede aprobar respuestas generales con vigencia. Solo el conocimiento revisado se incorpora al contexto. No se aprueban automáticamente conversaciones ni respuestas del modelo. Este proceso amplía la base editorial y no entrena pesos ni garantiza capacidades idénticas entre modelos.
 
 ## Panel administrativo

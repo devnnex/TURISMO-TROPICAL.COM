@@ -3,6 +3,7 @@ const crypto=require('node:crypto');const fs=require('node:fs');const path=requi
 const {createCommand,postCommand}=require('./backend-client.cjs');
 const {parseDecision,emptySlots,validateAcceptance,bookingReceipt,approvedKnowledge}=require('../agent/policy.cjs');
 const {proposeDiscovery}=require('./travel-discovery.cjs');
+const {ConversationBuffer}=require('./conversation-buffer.cjs');
 const fold=s=>String(s||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().replace(/\s+/g,' ').trim();
 const hash=s=>crypto.createHash('sha256').update(String(s)).digest('hex');
 const sections=['inspiration','national','international','getaways','flights','bookings'];
@@ -10,7 +11,7 @@ const money=(minor,currency='COP')=>new Intl.NumberFormat('es-CO',{style:'curren
 const now=()=>new Date().toISOString();
 class GatewayError extends Error{constructor(code,message,retryable=false,status=400){super(message);Object.assign(this,{code,retryable,status});}}
 class Controller{
- constructor({store,config,onEvent=()=>{},backendCall}){this.store=store;this.config=config;this.onEvent=onEvent;this.backendCall=backendCall;this.catalogCache=null;this.catalogPending=null;}
+ constructor({store,config,onEvent=()=>{},backendCall}){this.store=store;this.config=config;this.onEvent=onEvent;this.backendCall=backendCall;this.catalogCache=null;this.catalogPending=null;this.bufferLegacy=new Map();this.buffer=new ConversationBuffer({store,api:(...args)=>this.api(...args),canonicalSession:owner=>this.canonicalSession(owner)});}
  async api(action,payload,operationId,role='workflow'){
   const cfg=this.config(),key=role==='admin'?cfg.adminKey:cfg.hmacKey;
   if(!key&&!this.backendCall)throw new GatewayError('BACKEND_KEY_MISSING',role==='admin'?'Falta la clave privada de administración del backend.':'La conexión con la agencia necesita completar su clave privada.',false,503);
@@ -32,6 +33,16 @@ class Controller{
  saveDialog(owner,id,d){this.store.set('dialog:'+owner+':'+id,d);}
  op(job,step){return 'web-'+hash(job+':'+step).slice(0,48);}
  canonicalSession(owner){return 'web-'+hash(owner).slice(0,36);}
+ async ensureBuffer(owner,conversation){
+  if(this.store.get('buffer-init:'+conversation.id))return this.buffer.ensure(owner,conversation.id);
+  if(conversation.buffered){this.buffer.init(owner,conversation,'recover-'+conversation.id);return this.buffer.ensure(owner,conversation.id);}
+  let task=this.bufferLegacy.get(conversation.id);if(!task){task=(async()=>{
+   const remote=await this.read('conversations',conversation.id,'buffer-legacy-'+conversation.id);if(remote.session_id!==this.canonicalSession(owner))throw new GatewayError('FORBIDDEN','Esta conversación necesita verificar su sesión.',false,403);
+   const response={ok:true,data:{committed:true,version:Number(remote.version),changes:[{entity:'conversations',id:conversation.id,version:Number(remote.version)}]}};
+   this.store.set('buffer-init:'+conversation.id,{owner,payload:{id:conversation.id,section:conversation.section,session_id:this.canonicalSession(owner)},operationId:this.op(conversation.id,'buffer-legacy'),done:true,version:Number(remote.version),response});
+   this.store.set('sent:'+conversation.id,Object.fromEntries((conversation.messages||[]).filter(m=>m.id).map(m=>[m.id,true])));return response;
+  })().finally(()=>this.bufferLegacy.delete(conversation.id));this.bufferLegacy.set(conversation.id,task);}return task;
+ }
  assertConversation(owner,id){const c=this.store.recordAny('conversations',id);if(c&&c.owner!==owner)throw new GatewayError('FORBIDDEN','Esta conversación no pertenece a tu sesión.',false,403);return c?.record;}
  record(owner,collection,record,version,sourceId){
   const saved=this.store.saveRecord(owner,collection,record,version),update={collection,version:saved.serverVersion,record:saved};
@@ -40,9 +51,14 @@ class Controller{
   if(this.store.emit('__owners__','update',{updates:[update]},'owners:'+dedupe,true))this.onEvent('__owners__','update',{updates:[update]});return update;
  }
  async metadata(owner,record,requestId){
-  const known=this.assertConversation(owner,record.id);if(known){if(record.section&&record.section!==known.section)throw new GatewayError('CONTEXT_CONFLICT','Cada sección conserva su propia conversación.',false,409);return {collection:'conversations',version:known.serverVersion,record:known};}
+  const known=this.assertConversation(owner,record.id);if(known){if(record.section&&record.section!==known.section)throw new GatewayError('CONTEXT_CONFLICT','Cada sección conserva su propia conversación.',false,409);if(known.section==='inspiration')void this.ensureBuffer(owner,known).catch(()=>{});return {collection:'conversations',version:known.serverVersion,record:known};}
   if(!sections.includes(record.section)||typeof record.id!=='string'||record.id.length>100)throw new GatewayError('INVALID_CONTEXT','Sección o conversación no válida.');
   const old=this.assertConversation(owner,record.id);if(old&&old.section!==record.section)throw new GatewayError('CONTEXT_CONFLICT','Cada sección conserva su propia conversación.',false,409);
+  if(record.section==='inspiration'){
+   const canonical={id:record.id,name:'Viajero web',section:record.section,sessionId:record.sessionId||'',messages:[],updatedAt:now(),status:'Pendiente',buffered:true};
+   this.buffer.init(owner,canonical,requestId);
+   return this.record(owner,'conversations',canonical,1,requestId);
+  }
   let remote;try{remote=await this.read('conversations',record.id,requestId);}catch(e){if(e.code!=='NOT_FOUND')throw e;}
   if(remote&&remote.session_id!==this.canonicalSession(owner))throw new GatewayError('FORBIDDEN','Conversación no disponible para esta sesión.',false,403);
   const payload={id:record.id,section:record.section,session_id:this.canonicalSession(owner)};if(remote)payload.expected_version=Number(remote.version);
@@ -55,6 +71,13 @@ class Controller{
   const allowed=messages.filter(m=>m.role==='user'||admin&&m.role==='operator').slice(0,12).map(m=>({external_id:String(m.external_id||'').slice(0,110),role:m.role,content:String(m.content||'').trim().slice(0,6000),sent_at:m.sent_at||now()}));
   if(!allowed.length)return [];
   if(allowed.some(m=>!m.external_id||!m.content))throw new GatewayError('INVALID_MESSAGE','El mensaje está vacío o no tiene identificador.');
+  if(section==='inspiration'){
+   if(!this.store.get('buffer-init:'+id)&&!old.buffered)await this.ensureBuffer(owner,old);
+   const map=new Map((old.messages||[]).map(m=>[m.id,m]));for(const m of allowed)map.set(m.external_id,{id:m.external_id,role:m.role,text:m.content,at:m.sent_at});
+   const saved=this.record(owner,'conversations',{...old,messages:[...map.values()],updatedAt:now()},Number(old.serverVersion||0)+1,requestId);
+   if(admin){await this.ensureBuffer(owner,old);await this.buffer.flush(owner,saved.record,[],requestId+'-operator');}
+   return [saved];
+  }
   const response=await this.api('messages.append',{conversation_id:id,section,messages:allowed},this.op(requestId,'messages'));
   const map=new Map((old.messages||[]).map((m,i)=>[m.id||`${id}.m${i}`,{...m,id:m.id||`${id}.m${i}`} ]));for(const m of allowed)map.set(m.external_id,{id:m.external_id,role:m.role,text:m.content,at:m.sent_at});
   const v=response.data.changes.find(c=>c.entity==='conversations'&&c.id===id)?.version||old.serverVersion||1;
@@ -94,6 +117,7 @@ class Controller{
   const text=fold(last.text);let offers=[];
   const greeting=/^(hola|buenas|buenos dias|buenas tardes|buenas noches|hola tropi)[!. ]*$/.test(text);
   const discovery=proposeDiscovery({message:last.text,memory:dialog.discovery||{}});dialog.discovery=discovery.memory;
+  if(local.section==='inspiration'&&!dialog.selected_departure)dialog.slots.destination=discovery.memory.selected_region||null;
   for(const k of ['origin','budget_minor','currency','departure_date','return_date'])if(discovery.memory[k]!==null)dialog.slots[k]=discovery.memory[k];
   this.saveDialog(job.owner,local.id,dialog);
   const exploring=local.section==='inspiration'&&!dialog.selected_departure&&!/cartagena|san andres|santa marta|punta cana|cotiz|cupos|precios|reserva|apartar|planes publicados|opciones publicadas/.test(text);
@@ -133,6 +157,7 @@ class Controller{
   }
   if(/^(hola|buenas|buenos dias|buenas tardes|buenas noches|hola tropi)[!. ]*$/.test(text))return conclude('¡Hola! Soy Tropi, de Turismo Tropical. Me alegra acompañarte. ¿Qué destino tienes en mente y desde qué ciudad te gustaría viajar?');
   if(prepared.exploring&&!dialog.offer){
+    const editorial=(prepared.context.approved_knowledge||[]).find(k=>k.section===section&&fold(k.question)===text);if(editorial)return conclude(editorial.answer,{conversation_mode:'reviewed_knowledge'});
     this.saveDialog(job.owner,job.conversation_id,dialog);
     const guide=prepared.discovery,reply=plan?.reply||'';
     const safe=reply.length>120&&reply.length<=1800&&!/reserva\s+(confirmada|realizada)|pago\s+(aprobado|recibido)|hay cupos|tenemos cupos|garantiza|incluye|por solo|cuesta|precio final|tarifa|tenemos margen|te alcanza|alcanza para|con ese presupuesto puedes|encaja en tu presupuesto|visa|pasaporte|https?:|<|>/i.test(reply)&&((reply.match(/\?/g)||[]).length<=2);
@@ -205,12 +230,13 @@ class Controller{
  }
  async complete(job,planner){
   if(job.status==='completed')return job.result;
+  if(job.body.section==='inspiration'){const before=this.assertConversation(job.owner,job.conversation_id);await this.ensureBuffer(job.owner,before);if(!this.store.get('prepared:'+job.id)?.exploring)await this.buffer.flush(job.owner,before,[],job.id+'-before');}
   let decision=this.store.get('decision:'+job.id);
   if(!decision){try{decision=await this.decide(job,planner);}catch(e){if(e.retryable)throw e;decision={message:['INSUFFICIENT_CAPACITY','HOLD_EXPIRED','QUOTE_EXPIRED'].includes(e.code)?'La disponibilidad o vigencia cambió. La reserva no se confirmó. Revisemos otra opción con el equipo.':'Necesitamos que el equipo revise este paso antes de confirmar. Tu conversación sigue guardada y no anunciaré una reserva que el sistema no confirmó.',review_code:e.code};}this.store.set('decision:'+job.id,decision);}
   const local=this.assertConversation(job.owner,job.conversation_id),externalId='reply-'+hash(job.id).slice(0,40),text=decision.message;
-  const reply=await this.api('messages.append',{conversation_id:job.conversation_id,section:job.body.section,messages:[{external_id:externalId,role:'assistant',content:text,sent_at:now()}]},this.op(job.id,'reply'));
+  const reply=job.body.section==='inspiration'?await this.buffer.flush(job.owner,local,[{id:externalId,role:'assistant',text,at:now()}],job.id+'-reply'):await this.api('messages.append',{conversation_id:job.conversation_id,section:job.body.section,messages:[{external_id:externalId,role:'assistant',content:text,sent_at:now()}]},this.op(job.id,'reply'));
   const message={id:externalId,role:'assistant',text,at:now()},messages=new Map((local.messages||[]).map(m=>[m.id,m]));messages.set(message.id,message);
-  const version=reply.data.changes.find(c=>c.entity==='conversations')?.version||local.serverVersion;
+  const remoteVersion=reply.data.changes.find(c=>c.entity==='conversations')?.version||local.serverVersion,version=job.body.section==='inspiration'?Math.max(Number(local.serverVersion||0)+1,remoteVersion):remoteVersion;
   if(decision.offer){const dialog=this.dialog(job.owner,job.conversation_id);if(dialog.offer){dialog.offer.message_id=externalId;dialog.offer.displayed=true;this.saveDialog(job.owner,job.conversation_id,dialog);}}
   const update=this.record(job.owner,'conversations',{...local,messages:[...messages.values()],updatedAt:message.at,status:decision.handoff?'En atención':'Pendiente'},version,job.id);
   if(decision.booking){const booking=decision.booking,detail={committed:true,source:'backend',booking,conversation_id:job.conversation_id,section:job.body.section},dedupe='booking.confirmed:'+booking.id+':'+booking.version;if(this.store.emit(job.owner,'booking.confirmed',detail,dedupe))this.onEvent(job.owner,'booking.confirmed',detail);if(this.store.emit('__owners__','booking.confirmed',detail,'owners:'+dedupe,true))this.onEvent('__owners__','booking.confirmed',detail);}

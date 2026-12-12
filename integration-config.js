@@ -1,9 +1,5 @@
-/* Public URLs only. The published static entry opens the app next to its private gateway. */
-window.TT_PUBLIC_APP_URL = 'https://pulled-kiss-kick-particle.trycloudflare.com';
-if(location.hostname==='devnnex.github.io'&&!new URLSearchParams(location.search).has('demo')){
-  const target=new URL(location.pathname.endsWith('admin.html')?'admin.html':'index.html',window.TT_PUBLIC_APP_URL+'/');
-  target.hash=location.hash;location.replace(target.href);
-}
+/* Public API configuration only. Pages serves this project's own index.html;
+   navigation never redirects to another host. Private credentials stay server-side. */
 window.TT_INTEGRATION = Object.freeze({
   enabled: false,
   workflowUrl: '',

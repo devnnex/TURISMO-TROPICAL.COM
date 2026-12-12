@@ -55,7 +55,7 @@ Los formularios originales de catálogo visual, equipo, marca y alta manual de c
 
 Consulta [PWA.md](PWA.md). El permiso se solicita al activar los avisos. Si ya está concedido, se reutiliza sin volver a preguntar.
 
-La entrada de GitHub Pages redirige actualmente a una app HTTPS conectada mediante un túnel temporal. Consulta [PUBLICACION.md](PUBLICACION.md): funciona mientras este equipo, Node, n8n y el túnel permanezcan disponibles. Para operación permanente hace falta sustituirlo por un dominio y alojamiento estables; GitHub Pages no ejecuta Node.
+GitHub Pages sirve directamente el `index.html` de este repositorio y conserva su URL; no redirige a otra aplicación. Consulta [PUBLICACION.md](PUBLICACION.md). El servidor y n8n funcionan en el entorno local; para utilizar la IA desde Pages falta configurar una API pública autenticada compatible con ese origen. GitHub Pages no ejecuta Node.
 
 Una falla de conexión se muestra como tal y conserva el borrador. La demostración solo se activa al abrir archivos directamente o usar `?demo=1`. No hay cambio silencioso a respuestas de ejemplo. La escritura progresiva muestra el mensaje completo ya guardado, por palabras; no modifica fragmentos en el backend.
 

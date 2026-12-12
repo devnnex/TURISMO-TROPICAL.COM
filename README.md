@@ -35,9 +35,11 @@ Apps Script está desplegado y se comprobó su acceso firmado. El instalador y s
 
 ## Modelos y conocimiento
 
-Modelo primario: `liquid/lfm-3-1.7b:free`. Secundario: `recursive/flint-v1.1:free`. Se reutiliza la credencial OpenRouter existente en n8n; no hay respaldo de pago. Sus cuotas y disponibilidad dependen del proveedor.
+Modelo primario configurado: `google/gemma-4-31b-it:free`. Secundario: `liquid/lfm-3-1.7b:free`. Se reutiliza la credencial OpenRouter existente en n8n; no hay respaldo de pago. Sus cuotas y disponibilidad dependen del proveedor.
 
-`agent/classifier-prompt.md` contiene la instrucción compacta enviada al modelo. `agent/system-prompt.md` documenta la política completa; `agent/policy.cjs`, el adaptador y el controlador aplican las validaciones.
+`agent/advisor-prompt.md` prepara respuestas exploratorias en lenguaje natural; `agent/classifier-prompt.md` conserva el contrato para operaciones. El asistente recibe memoria incremental y mensajes recientes de su sección. `integration/travel-discovery.cjs` conserva preferencias, origen, viajeros, alcance del presupuesto, fechas y transporte: evita repreguntar lo conocido y progresa hacia una elección. `agent/policy.cjs`, el adaptador y el controlador validan las operaciones.
+
+El presupuesto “tres millones” se conserva en unidades monetarias menores y se aclara si es total o por persona. “Dos viajeros” no implica dos adultos. Las ideas geográficas no se presentan como paquetes publicados. Si el proveedor tarda, una respuesta guiada utiliza esos mismos hechos; no se reemplaza por un ejemplo genérico.
 
 En **Asistente IA**, el propietario puede aprobar respuestas generales con vigencia. Solo el conocimiento revisado se incorpora al contexto. No se aprueban automáticamente conversaciones ni respuestas del modelo. Este proceso amplía la base editorial y no entrena pesos ni garantiza capacidades idénticas entre modelos.
 
@@ -51,7 +53,9 @@ Los formularios originales de catálogo visual, equipo, marca y alta manual de c
 
 Consulta [PWA.md](PWA.md). El permiso se solicita al activar los avisos. Si ya está concedido, se reutiliza sin volver a preguntar.
 
-Para celulares y push con la app cerrada, publica sitio y gateway bajo un origen HTTPS estable; configura `TT_PUBLIC_ORIGIN` y `TT_VAPID_SUBJECT`, y mantén Node y n8n disponibles. Subir el repositorio no despliega automáticamente estos servicios. GitHub Pages sirve archivos estáticos y no ejecuta este gateway Node.
+La entrada de GitHub Pages redirige actualmente a una app HTTPS conectada mediante un túnel temporal. Consulta [PUBLICACION.md](PUBLICACION.md): funciona mientras este equipo, Node, n8n y el túnel permanezcan disponibles. Para operación permanente hace falta sustituirlo por un dominio y alojamiento estables; GitHub Pages no ejecuta Node.
+
+Una falla de conexión se muestra como tal y conserva el borrador. La demostración solo se activa al abrir archivos directamente o usar `?demo=1`. No hay cambio silencioso a respuestas de ejemplo. La escritura progresiva muestra el mensaje completo ya guardado, por palabras; no modifica fragmentos en el backend.
 
 Abrir `index.html` directamente conserva el modo demostración y no ejecuta el workflow. El servidor local escucha en `127.0.0.1:4173`.
 

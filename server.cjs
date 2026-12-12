@@ -3,7 +3,7 @@ const http = require('node:http');
 const fs = require('node:fs');
 const path = require('node:path');
 const types = {'.html':'text/html; charset=utf-8','.css':'text/css; charset=utf-8','.js':'text/javascript; charset=utf-8','.svg':'image/svg+xml','.jpg':'image/jpeg','.png':'image/png','.webp':'image/webp','.ttf':'font/ttf','.webmanifest':'application/manifest+json'};
-const allowed = new Set(['/index.html','/admin.html','/styles.css','/desktop.css','/shared.js','/integration-config.js','/sync.js','/client.js','/admin.js','/admin-assistant.js','/gateway-client.js','/pwa.js','/pwa.css','/service-worker.js','/manifest.webmanifest','/notification-center.js','/booking-celebration.js','/booking-celebration.css']);
+const allowed = new Set(['/index.html','/admin.html','/styles.css','/desktop.css','/chat-experience.js','/chat-experience.css','/shared.js','/integration-config.js','/sync.js','/client.js','/admin.js','/admin-assistant.js','/gateway-client.js','/pwa.js','/pwa.css','/service-worker.js','/manifest.webmanifest','/notification-center.js','/booking-celebration.js','/booking-celebration.css']);
 function createServer({root=__dirname,gateway=require('./integration/gateway.cjs').createGateway({root})}={}){
 return http.createServer((req,res)=>{
   let route;

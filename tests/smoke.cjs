@@ -11,7 +11,7 @@ const ok=(name)=>{checked.push(name);console.log('PASS '+name);};
  const browser=await chromium.launch({executablePath:process.env.BROWSER_PATH||'C:/Program Files/Google/Chrome/Application/chrome.exe',headless:true});
  try{
   const context=await browser.newContext({viewport:{width:1440,height:1000},reducedMotion:'reduce',acceptDownloads:true});
-  await context.route('**/api/session', r=>r.fulfill({json:{ok:true,data:{connected: false}}}));
+  await context.route('**/api/session', r=>r.fulfill({json:{ok:true,data:{connected: false,demo:true}}}));
   context.on('page',p=>{p.on('pageerror',e=>errors.push(String(e)));p.on('response',r=>{if(r.status()>=400)errors.push(`${r.status()} ${r.url()}`);});});
   const client=await context.newPage();
   await client.goto(base);await client.evaluate(()=>document.fonts.ready);

@@ -1,6 +1,6 @@
 /* Cache app assets only. Never cache API responses, credentials or private records. */
 'use strict';
-const TT_CACHE = 'turismo-tropical-shell-v2';
+const TT_CACHE = 'turismo-tropical-shell-v3';
 const TT_SCOPE = self.registration.scope;
 const TT_ASSETS = [
   'index.html',
@@ -9,6 +9,8 @@ const TT_ASSETS = [
   'desktop.css',
   'shared.js',
   'client.js',
+  'chat-experience.js',
+  'chat-experience.css',
   'admin.js',
   'admin-assistant.js',
   'gateway-client.js',
@@ -92,7 +94,12 @@ self.addEventListener('fetch', (event) => {
     );
     return;
   }
-  if (!TT_ASSET_SET.has(clean) || url.search) return;
+  if (!TT_ASSET_SET.has(clean)) return;
+  if(url.pathname.endsWith('/integration-config.js')){
+    event.respondWith(fetch(request).then(async response=>{if(response.ok)(await caches.open(TT_CACHE)).put(clean,response.clone());return response;}).catch(()=>caches.match(clean)));
+    return;
+  }
+  if(url.search)return;
   event.respondWith(
     caches.open(TT_CACHE).then(async (cache) => {
       const cached = await cache.match(clean);

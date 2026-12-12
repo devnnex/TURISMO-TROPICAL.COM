@@ -16,6 +16,8 @@ El workflow reutiliza la credencial OpenRouter existente. Para importarlo en otr
 
 Los saludos y varios pasos inequívocos se resuelven sin inferencia. Si el modelo falla o devuelve JSON inválido, se intenta el respaldo. Si tampoco cumple, las reglas locales preguntan o derivan sin inventar una reserva.
 
+En la fase de inspiración el modelo redacta en lenguaje natural, utilizando memoria del viaje, guía y preguntas pendientes. La validación adapta esa respuesta al contrato interno. Los otros pasos mantienen JSON estricto. `integration/job-runner.cjs` limita la espera exploratoria y evita que los keepalives de un proveedor gratuito bloqueen indefinidamente una conversación. Una respuesta tardía no genera un segundo mensaje o una reserva duplicada.
+
 `POST /internal/agent/complete` recibe `{ticket,planner}`. Verifica el contrato, aplica reglas, firma operaciones de Apps Script y persiste la respuesta. El modelo no puede elegir acciones arbitrarias del backend. Confirmar exige una oferta presentada, vigente, en la conversación correcta, sin cambios pendientes y con aceptación contextual.
 
 `/api/events` entrega actualizaciones por sesión. El propietario autenticado recibe los eventos de la agencia. `sync.pull` recupera eventos perdidos tras una desconexión. La rapidez de la interfaz no significa que Google o el modelo hayan terminado la operación.

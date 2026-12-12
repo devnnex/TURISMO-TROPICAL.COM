@@ -8,6 +8,8 @@
     authMode: 'session',
     credentials: 'same-origin',
     pollIntervalMs: 15000,
+    pendingPollIntervalMs: 1000,
+    replyTimeoutMs: 180000,
     requestTimeoutMs: 25000,
     maxAttempts: 8,
   };
@@ -30,6 +32,15 @@
   ];
   const versions = new Map();
   const volatileQueue = new Map();
+  const pendingReplies = new Map();
+  const pollLockKey = 'turismo-tropical:poll-start:v1';
+  const eventChannel =
+    typeof BroadcastChannel === 'function' ? new BroadcastChannel('tt-sync-events-v1') : null;
+  let pollPromise = null,
+    pollLastStarted = 0,
+    pollBackoffUntil = 0,
+    pollFailures = 0,
+    pollGeneration = 0;
   let storageWarning = false;
   function loadQueue() {
     const map = new Map();
@@ -98,6 +109,14 @@
       wire: null,
       error: '',
     };
+    if (intent.type === 'chat.reply.request') {
+      const conversation = (TT.read().conversations || []).find(
+        (record) => record.id === intent.conversation_id,
+      );
+      entry.knownAssistantIds = (conversation?.messages || [])
+        .filter((message) => message.role === 'assistant')
+        .map((message) => message.id);
+    }
     if (queue.length >= 500) {
       TT.toast('La cola de cambios está llena. Revisa la conexión antes de continuar.', 'info');
       return null;
@@ -221,7 +240,7 @@
     return queue.filter((item) => item.intent.collection === collection && item.intent.id === id);
   }
   function applyUpdates(updates, sourceMutation) {
-    if (!Array.isArray(updates)) return;
+    if (!Array.isArray(updates) || !updates.length) return;
     TT.update(
       (data) => {
         for (const item of updates) {
@@ -248,7 +267,7 @@
           }
           const merged = { ...local, ...record, serverVersion: version };
           if (item.collection === 'conversations') {
-            const previousIds=new Set((local.messages||[]).map((m,i)=>m.id||`${record.id}.m${i}`));
+            const previousIds = new Set((local.messages || []).map((m, i) => m.id || `${record.id}.m${i}`));
             const messages = new Map(
               (local.messages || []).map((m, i) => [
                 m.id || `${record.id}.m${i}`,
@@ -259,7 +278,7 @@
               if (m.id) messages.set(m.id, m);
             }
             merged.messages = [...messages.values()].sort((a, b) => String(a.at).localeCompare(String(b.at)));
-            if ((record.messages || []).some((m) => m.role === 'assistant'&&m.id&&!previousIds.has(m.id)))
+            if ((record.messages || []).some((m) => m.role === 'assistant' && m.id && !previousIds.has(m.id)))
               window.dispatchEvent(
                 new CustomEvent('tt:chat-complete', { detail: { conversation_id: record.id } }),
               );
@@ -308,6 +327,21 @@
           'El workflow recibió el cambio, pero todavía no confirmó su guardado.',
           'AWAITING_COMMIT',
         );
+      if (item.intent.type === 'chat.reply.request' && !response.reply) {
+        const conversationId = item.intent.conversation_id;
+        const conversation = (TT.read().conversations || []).find((record) => record.id === conversationId);
+        pendingReplies.set(conversationId, {
+          startedAt: Date.now(),
+          knownIds: new Set(
+            item.knownAssistantIds ||
+              (conversation?.messages || [])
+                .filter((message) => message.role === 'assistant')
+                .map((message) => message.id),
+          ),
+        });
+        checkPendingReplies();
+        if (pendingReplies.size) schedulePoll(1000);
+      }
       // Remove only the acknowledged operation; preserve later changes from another tab.
       try {
         localStorage.removeItem(queueKey + item.id);
@@ -371,35 +405,120 @@
       });
     else await drainUnlocked();
   }
-  async function poll() {
+  function pollInterval() {
+    if (pendingReplies.size) return Math.max(1000, Number(config.pendingPollIntervalMs) || 1000);
+    if (document.body.classList.contains('admin-page')) return 5000;
+    return Math.max(5000, Number(config.pollIntervalMs) || 15000);
+  }
+  function schedulePoll(delay = pollInterval()) {
     clearTimeout(pollTimer);
-    if (!enabled()) return;
-    if (document.visibilityState === 'visible' && navigator.onLine) {
-      try {
-        let cursor = { cursor: 0, cursor_epoch: '' };
-        try {
-          cursor = JSON.parse(localStorage.getItem(cursorKey) || 'null') || cursor;
-        } catch {}
-        const response = await transport('sync.pull', cursor, TT.id('poll'));
-        applyUpdates(response.updates || []);
-        if(Array.isArray(response.events))window.dispatchEvent(new CustomEvent('tt:gateway-events',{detail:response.events}));
-        if (response.cursor !== undefined) {
-          try {
-            localStorage.setItem(
-              cursorKey,
-              JSON.stringify({ cursor: response.cursor, cursor_epoch: response.cursor_epoch || '' }),
-            );
-          } catch {}
-        }
-      } catch (error) {
-        if (error.code === 'CURSOR_RESET') {
-          try {
-            localStorage.removeItem(cursorKey);
-          } catch {}
-        }
+    if (enabled()) pollTimer = setTimeout(pollNow, Math.max(0, delay, pollBackoffUntil - Date.now()));
+  }
+  function checkPendingReplies() {
+    const conversations = TT.read().conversations || [];
+    for (const [conversationId, pending] of pendingReplies) {
+      const conversation = conversations.find((record) => record.id === conversationId);
+      if (
+        (conversation?.messages || []).some(
+          (message) => message.role === 'assistant' && message.id && !pending.knownIds.has(message.id),
+        )
+      ) {
+        pendingReplies.delete(conversationId);
+        window.dispatchEvent(
+          new CustomEvent('tt:chat-complete', { detail: { conversation_id: conversationId } }),
+        );
+      } else if (Date.now() - pending.startedAt >= Math.max(30000, Number(config.replyTimeoutMs) || 180000)) {
+        pendingReplies.delete(conversationId);
+        window.dispatchEvent(
+          new CustomEvent('tt:chat-error', {
+            detail: {
+              conversation_id: conversationId,
+              code: 'REPLY_TIMEOUT',
+              message:
+                'La agencia sigue procesando tu respuesta. Conservamos la conversación; puedes volver a consultarla en un momento.',
+            },
+          }),
+        );
       }
     }
-    pollTimer = setTimeout(poll, Math.max(5000, config.pollIntervalMs));
+  }
+  function dispatchGatewayEvents(events, broadcast = true) {
+    if (!Array.isArray(events) || !events.length) return;
+    window.dispatchEvent(new CustomEvent('tt:gateway-events', { detail: events }));
+    for (const event of events)
+      if (event.type === 'chat.error' && event.detail?.conversation_id) {
+        pendingReplies.delete(event.detail.conversation_id);
+        window.dispatchEvent(new CustomEvent('tt:chat-error', { detail: event.detail }));
+      }
+    if (broadcast) eventChannel?.postMessage({ type: 'gateway-events', events });
+  }
+  async function pollUnlocked() {
+    if (!enabled() || document.visibilityState !== 'visible' || !navigator.onLine) return;
+    const generation = pollGeneration;
+    let sharedStarted = 0;
+    try {
+      sharedStarted = Number(localStorage.getItem(pollLockKey) || 0);
+    } catch {}
+    const wait = Math.max(pollLastStarted, sharedStarted) + 1000 - Date.now();
+    if (wait > 0 || pollBackoffUntil > Date.now()) {
+      schedulePoll(Math.max(wait, pollBackoffUntil - Date.now()));
+      return;
+    }
+    pollLastStarted = Date.now();
+    try {
+      localStorage.setItem(pollLockKey, String(pollLastStarted));
+    } catch {}
+    try {
+      let cursor = { cursor: 0, cursor_epoch: '' };
+      try {
+        cursor = JSON.parse(localStorage.getItem(cursorKey) || 'null') || cursor;
+      } catch {}
+      const response = await transport('sync.pull', cursor, TT.id('poll'));
+      if (generation !== pollGeneration || !enabled()) return;
+      applyUpdates(response.updates || []);
+      dispatchGatewayEvents(response.events);
+      checkPendingReplies();
+      pollFailures = 0;
+      pollBackoffUntil = 0;
+      if (response.cursor !== undefined) {
+        try {
+          localStorage.setItem(
+            cursorKey,
+            JSON.stringify({ cursor: response.cursor, cursor_epoch: response.cursor_epoch || '' }),
+          );
+        } catch {}
+      }
+    } catch (error) {
+      if (generation !== pollGeneration) return;
+      pollFailures++;
+      pollBackoffUntil =
+        Date.now() +
+        (error.code === 'RATE_LIMIT' || error.code === 'HTTP_429'
+          ? 15000
+          : Math.min(30000, 1000 * 2 ** Math.min(pollFailures, 5)));
+      if (error.code === 'CURSOR_RESET') {
+        try {
+          localStorage.removeItem(cursorKey);
+        } catch {}
+      }
+      checkPendingReplies();
+    }
+  }
+  function pollNow() {
+    clearTimeout(pollTimer);
+    if (!enabled()) return Promise.resolve();
+    if (pollPromise) return pollPromise;
+    const operation = navigator.locks?.request
+      ? navigator.locks.request('tt-sync-pull-v1', { ifAvailable: true }, async (lock) => {
+          if (lock) await pollUnlocked();
+        })
+      : pollUnlocked();
+    pollPromise = Promise.resolve(operation).finally(() => {
+      pollPromise = null;
+      checkPendingReplies();
+      schedulePoll();
+    });
+    return pollPromise;
   }
   function retry(id) {
     queue = loadQueue();
@@ -474,12 +593,14 @@
       candidate.workflowUrl = url.href;
     }
     config = candidate;
+    pollGeneration++;
     clearTimeout(timer);
     clearTimeout(pollTimer);
+    if (!enabled()) pendingReplies.clear();
     emit();
     if (enabled()) {
       schedule(50);
-      poll();
+      pollNow();
     }
   }
   window.TT.sync = {
@@ -487,10 +608,20 @@
       return enabled();
     },
     configure,
+    pollNow,
     enqueue,
     requestReply: (context) => enqueue({ type: 'chat.reply.request', ...context }),
     retry,
-    getStatus: () => ({ enabled: enabled(), queue: structuredClone(queue) }),
+    getStatus: () => ({
+      enabled: enabled(),
+      queue: structuredClone(queue),
+      polling: {
+        pendingReplies: pendingReplies.size,
+        inFlight: !!pollPromise,
+        intervalMs: pollInterval(),
+        backoffUntil: pollBackoffUntil,
+      },
+    }),
     setSessionToken(token) {
       sessionToken = String(token || '');
     },
@@ -500,6 +631,7 @@
   window.addEventListener('online', () => {
     emit();
     schedule(10);
+    pollNow();
   });
   window.addEventListener('offline', emit);
   window.addEventListener('storage', (event) => {
@@ -509,11 +641,21 @@
       schedule(100);
     }
   });
+  window.addEventListener('tt:chat-complete', (event) => {
+    if (pendingReplies.delete(event.detail?.conversation_id)) schedulePoll();
+  });
+  window.addEventListener('tt:chat-error', (event) => {
+    if (pendingReplies.delete(event.detail?.conversation_id)) schedulePoll();
+  });
+  window.addEventListener('tt:external-change', checkPendingReplies);
+  eventChannel?.addEventListener('message', (event) => {
+    if (event.data?.type === 'gateway-events') dispatchGatewayEvents(event.data.events, false);
+  });
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState === 'visible') {
       schedule(100);
       clearTimeout(pollTimer);
-      poll();
+      pollNow();
     }
   });
   configure(config);

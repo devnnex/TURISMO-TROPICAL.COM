@@ -26,7 +26,7 @@
     refresh();
     announce('Transcribiendo…');
     try {
-      const response = await fetch('/api/voice', {method:'POST', body:recording, credentials:'same-origin', signal:AbortSignal.timeout(50000)});
+      const response = await fetch((window.TT_API_ORIGIN||'')+'/api/voice', {method:'POST', body:recording, credentials:window.TT_API_ORIGIN?'include':'same-origin', signal:AbortSignal.timeout(50000)});
       const result = await response.json();
       if (!response.ok || !result.data?.text) throw Error();
       if (location.hash !== section) { announce('La sección cambió. Graba el mensaje en la conversación que elijas.'); return; }

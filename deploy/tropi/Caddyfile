@@ -1,0 +1,9 @@
+{$CHAT_HOST} {
+    encode gzip
+    @internal path /internal /internal/*
+    respond @internal 404
+    header Strict-Transport-Security "max-age=604800"
+    reverse_proxy gateway:4173 {
+        header_up X-Tropi-Client-IP {remote_host}
+    }
+}

@@ -9,3 +9,6 @@ window.TT_INTEGRATION = Object.freeze({
   requestTimeoutMs: 25000,
   maxAttempts: 8,
 });
+
+window.TT_API_ORIGIN = location.origin === 'https://devnnex.github.io' && location.pathname.startsWith('/TURISMO-TROPICAL.COM/')
+  ? 'https://tropi.162-35-55-202.sslip.io' : '';

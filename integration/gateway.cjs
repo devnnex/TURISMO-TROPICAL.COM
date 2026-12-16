@@ -15,10 +15,11 @@ function createGateway({root,store:providedStore,backendCall,fetchWorkflow=fetch
  function publish(owner,type,data){for(const stream of streams){if(!store.session(stream.session.id))continue;if(stream.session.id===owner||owner==='__owners__'&&stream.session.role==='admin'){stream.res.write(`event: ${type}\ndata: ${JSON.stringify(data)}\n\n`);}}if(type==='booking.confirmed'&&owner==='__owners__')store.queuePush(data);}
  const controller=new Controller({store,config,onEvent:publish,backendCall});
  function cookie(id){const sig=crypto.createHmac('sha256',config().sessionSecret).update(id).digest('base64url');return id+'.'+sig;}
- function session(req){const raw=(req.headers.cookie||'').match(/(?:^|;\s*)tt_session=([^;]+)/)?.[1]||'',parts=raw.split('.');if(parts.length!==2||!constant(raw,cookie(parts[0])))return null;return store.session(parts[0]);}
- function setCookie(res,s){res.setHeader('Set-Cookie',`tt_session=${cookie(s.id)}; Path=/; HttpOnly; SameSite=Lax; Max-Age=2592000${config().publicOrigin.startsWith('https:')?'; Secure':''}`);}
- function origin(req){const given=req.headers.origin;if(given&&given!==config().publicOrigin&&given!==`http://${req.headers.host}`)throw new GatewayError('ORIGIN_DENIED','Origen no autorizado.',false,403);}
- function limit(req,key,max=120){const id=key+':'+(req.socket.remoteAddress||''),old=rate.get(id)||{n:0,until:Date.now()+60000};if(old.until<Date.now()){old.n=0;old.until=Date.now()+60000;}old.n++;rate.set(id,old);if(rate.size>2000){for(const [k,v]of rate)if(v.until<Date.now())rate.delete(k);}if(old.n>max)throw new GatewayError('RATE_LIMIT','Espera un momento antes de continuar.',true,429);}
+ const fromPages=req=>!!process.env.TT_PAGES_ORIGIN&&req.headers.origin===process.env.TT_PAGES_ORIGIN;
+ function session(req){const raw=(req.headers.cookie||'').match(fromPages(req)?/(?:^|;\s*)tt_pages=([^;]+)/:/(?:^|;\s*)tt_session=([^;]+)/)?.[1]||'',parts=raw.split('.');if(parts.length!==2||!constant(raw,cookie(parts[0])))return null;return store.session(parts[0]);}
+ function setCookie(res,s,req){if(req&&fromPages(req)){res.setHeader('Set-Cookie',`tt_pages=${cookie(s.id)}; Path=/api; HttpOnly; Secure; SameSite=None; Partitioned; Max-Age=2592000`);return;}res.setHeader('Set-Cookie',`tt_session=${cookie(s.id)}; Path=/; HttpOnly; SameSite=Lax; Max-Age=2592000${config().publicOrigin.startsWith('https:')?'; Secure':''}`);}
+ function origin(req){const given=req.headers.origin;if(given&&!fromPages(req)&&given!==config().publicOrigin&&given!==`http://${req.headers.host}`)throw new GatewayError('ORIGIN_DENIED','Origen no autorizado.',false,403);}
+ function limit(req,key,max=120){const id=key+':'+((process.env.TT_PAGES_ORIGIN&&req.headers['x-tropi-client-ip'])||req.socket.remoteAddress||''),old=rate.get(id)||{n:0,until:Date.now()+60000};if(old.until<Date.now()){old.n=0;old.until=Date.now()+60000;}old.n++;rate.set(id,old);if(rate.size>2000){for(const [k,v]of rate)if(v.until<Date.now())rate.delete(k);}if(old.n>max)throw new GatewayError('RATE_LIMIT','Espera un momento antes de continuar.',true,429);}
  async function worker(){if(stopped)return;for(const job of store.pendingJobs()){if(runningOwners.has(job.owner)||runningOwners.size>=3)continue;runningOwners.add(job.owner);store.runJob(job.id);(async()=>{try{await runAgentJob({job,store,controller,config,fetchWorkflow,inflight});}catch(error){if(store.job(job.id).status!=='completed'){store.retryJob(job.id,error.code||error.message||'N8N_UNAVAILABLE');if(store.job(job.id).status==='failed'){const detail={conversation_id:job.conversation_id,message:'El asistente necesita que el equipo revise este mensaje. Tu solicitud sigue guardada.'};if(store.emit(job.owner,'chat.failed',detail,'chat.failed:'+job.id))publish(job.owner,'chat.failed',detail);}}}finally{runningOwners.delete(job.owner);}})();}workerTimer=setTimeout(worker,500);workerTimer.unref();}
  store.recoverWhatsAppQueues();worker();
  let pushBusy=false;const pushTimer=setInterval(async()=>{if(pushBusy||stopped)return;pushBusy=true;try{for(const item of store.pendingPush()){try{const result=await push.sendBooking(item.data);store.finishPush(item.k,Number(result.failed||0)>0);}catch{store.finishPush(item.k,true);}}}finally{pushBusy=false;}},5000);pushTimer.unref();
@@ -144,14 +145,22 @@ function createGateway({root,store:providedStore,backendCall,fetchWorkflow=fetch
     if(url.pathname==='/internal/agent/complete'){if(job.status==='completed')return json(res,200,job.result);store.set('inference:'+job.id,{model:[config().model,config().fallbackModel].includes(p.model)?p.model:null,valid:!!p.planner,at:new Date().toISOString()});let task=inflight.get(job.id);if(!task){task=controller.complete(job,p.planner||null).finally(()=>inflight.delete(job.id));inflight.set(job.id,task);}return json(res,200,await task);}
     throw new GatewayError('NOT_FOUND','Ruta no disponible.',false,404);
    }
+   if(fromPages(req)){
+    if(!['/api/session','/api/session/check','/api/gateway','/api/voice'].includes(url.pathname))throw new GatewayError('FORBIDDEN','Ruta privada.',false,403);
+    res.setHeader('Vary','Origin');
+    res.setHeader('Access-Control-Allow-Origin',process.env.TT_PAGES_ORIGIN);
+    res.setHeader('Access-Control-Allow-Credentials','true');
+    if(req.method==='OPTIONS'){res.writeHead(204,{'Access-Control-Allow-Methods':'GET, POST, OPTIONS','Access-Control-Allow-Headers':'Content-Type','Access-Control-Max-Age':'600'});res.end();return;}
+   }
    const rateSession=session(req);limit(req,rateSession?'api-session:'+rateSession.id:'api');
    if(req.method==='POST')origin(req);
-   if(url.pathname==='/api/session'&&req.method==='GET'){let s=session(req);if(!s){s=store.createSession();setCookie(res,s);}return json(res,200,{ok:true,data:{role:s.role,session_scope:hash(s.id).slice(0,16),connected:!!(backendCall||config().hmacKey),workflow:'/api/gateway',vapidPublicKey:push.publicKey,...await snapshot(s)}});}
+   if(url.pathname==='/api/session'&&req.method==='GET'){let s=session(req);if(!s){s=store.createSession();setCookie(res,s,req);}return json(res,200,{ok:true,data:{role:s.role,session_scope:hash(s.id).slice(0,16),connected:!!(backendCall||config().hmacKey),workflow:'/api/gateway',vapidPublicKey:push.publicKey,...await snapshot(s)}});}
    if(url.pathname==='/api/admin/login'&&req.method==='POST'){
     limit(req,'login',8);const p=await body(req),cfg=config();if(!cfg.adminPassword||!constant(p.username,cfg.adminUser)||!constant(p.password,cfg.adminPassword))throw new GatewayError('LOGIN_FAILED','Usuario o contraseña no válidos.',false,401);const old=session(req);if(old){store.db.prepare('DELETE FROM subscriptions WHERE owner=?').run(old.id);store.deleteSession(old.id);}const s=store.createSession('admin');setCookie(res,s);return json(res,200,{ok:true,data:{role:'admin',session_scope:hash(s.id).slice(0,16),vapidPublicKey:push.publicKey,...await snapshot(s)}});
    }
    if(url.pathname==='/api/admin/logout'&&req.method==='POST'){const s=session(req);if(s){store.db.prepare('DELETE FROM subscriptions WHERE owner=?').run(s.id);store.deleteSession(s.id);}res.setHeader('Set-Cookie','tt_session=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0');return json(res,200,{ok:true,data:{logged_out:true}});}
    const s=session(req);if(!s)throw new GatewayError('SESSION_REQUIRED','La sesión expiró. Vuelve a abrir el sitio.',false,401);
+   if(url.pathname==='/api/session/check'&&req.method==='GET')return json(res,200,{ok:true,data:{active:true}});
    if(url.pathname==='/api/voice' && req.method==='POST'){
     limit(req,'voice',6);
     const type=(req.headers['content-type']||'').split(';')[0],ext={'audio/webm':'webm','audio/mp4':'mp4','audio/ogg':'ogg','audio/wav':'wav'}[type];

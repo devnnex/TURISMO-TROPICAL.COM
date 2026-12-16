@@ -1,15 +1,25 @@
-# Publicación en GitHub Pages
+# Turismo Tropical en producción
 
-Sitio: https://devnnex.github.io/TURISMO-TROPICAL.COM/
+El chat se abre en https://devnnex.github.io/TURISMO-TROPICAL.COM/. Pages sirve la interfaz. El navegador se comunica por HTTPS con el gateway del VPS y usa una cookie de sesión privada para este sitio. Si un navegador bloquea esa sesión, se puede abrir directamente https://tropi.162-35-55-202.sslip.io/. Este nombre depende de sslip.io y de que el VPS conserve su IP. El acceso de agencia se abre en el origen del gateway.
 
-La raíz abre directamente el `index.html` del proyecto en `main`. El panel está en `admin.html` dentro del mismo sitio. No hay redirecciones a otros dominios ni enlaces de túneles en la configuración pública.
+## PC y servidor
 
-La versión de `integration-config.js` y la caché del service worker se actualizaron para retirar la redirección anterior también en visitas repetidas.
+En Windows, ABRIR-TURISMO.cmd abre el sitio local en el puerto 4173. El n8n local escucha en 5678. Para administrar la instancia de producción abre ABRIR-N8N-VPS.cmd desde el PC con el alias SSH nod-vps. El túnel usa el puerto 5688. En el primer acceso completa el alta del propietario de la instancia. Cada entorno conserva sus sesiones, trabajos y credenciales. Ambos usan el CRM configurado en Apps Script: una reserva local también puede registrar datos reales.
 
-## Conexión del asistente
+## Operación del VPS
 
-GitHub Pages sirve HTML, CSS, JavaScript e imágenes; no ejecuta `server.cjs`, SQLite o n8n. En el entorno local, el proyecto conecta con su gateway y el workflow publicado. Para conectar la IA desde Pages hace falta configurar una API pública autenticada compatible con solicitudes desde ese origen. Esa integración debe conservar la URL de Pages y mantener todas las credenciales en el backend.
+El proyecto vive en /srv/apps/tropi. Ejecuta Docker Compose desde deploy/tropi. Los servicios son edge (HTTPS), gateway (chat), n8n, runners y db (PostgreSQL). Docker arranca con el VPS. Los datos residen en volúmenes persistentes. Conserva los volúmenes en actualizaciones; guarda una copia antes de cambiar versiones. Actualiza n8n y runners juntos.
 
-Hasta configurar esa API, el sitio informa que el asistente no está conectado y conserva el borrador. No cambia silenciosamente a respuestas de demostración. La maqueta se puede explorar explícitamente con `?demo=1`.
+El servidor usa dos archivos privados, .env para Compose (CHAT_HOST, PG_PASSWORD, N8N_KEY, RUNNER_TOKEN) y gateway.env para la configuración del CRM, el administrador y TT_SESSION_SECRET. Nunca se publican en Git. Para preparar el flujo de servidor desde el export local, usa node workflow.cjs ID_DE_CREDENCIAL desde deploy/tropi. El script genera JSON en stdout y cambia solo las rutas internas y la referencia a la credencial. Antes de reimportarlo, revisa si hay cambios directos en el editor de producción.
 
-Nunca publiques `.env`, `.runtime`, claves HMAC o credenciales de n8n en los archivos estáticos.
+## Más negocios y capacidad
+
+Un administrador puede crear más workflows en el editor privado. Usa una credencial de proveedor por negocio y selecciónala explícitamente en cada nodo, con presupuestos separados en el proveedor. Los nombres de las credenciales no son permisos. Si otro negocio va a editar sus propios workflows, usa una instancia, claves, base y red separadas, o configura permisos por proyecto según la edición de n8n. El proxy expone el chat y bloquea /internal; los nuevos webhooks públicos necesitan una ruta específica y autenticación.
+
+La instancia admite tres ejecuciones de producción simultáneas; las demás esperan. Revisa docker stats, disco disponible y los tiempos de espera con tráfico real antes de ampliar. El límite de concurrencia no garantiza una cantidad de clientes simultáneos.
+
+## Copia y recuperación
+
+tropi-backup.timer genera una copia diaria a las 04:35 UTC en /srv/backups/tropi. Contiene un pg_dump de n8n, una instantánea SQLite del chat, las claves VAPID y la configuración privada. Cada base tiene su propia instantánea. La copia se cifra con age para la clave SSH pública del administrador. Conserva su clave privada de recuperación fuera del VPS. Se retienen unas dos semanas.
+
+Para recuperar, descifra la copia en una carpeta privada de una máquina de confianza con age -d -i RUTA_CLAVE. En una instancia vacía, restaura los archivos de entorno y el dump con pg_restore en PostgreSQL. Coloca turismo.sqlite y vapid.json en el volumen del gateway con propietario node antes de iniciar los servicios. Verifica el chat y la voz antes de dirigir clientes a la instancia restaurada.

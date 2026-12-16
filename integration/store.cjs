@@ -13,6 +13,7 @@ class Store{
  CREATE TABLE IF NOT EXISTS push_jobs(k TEXT PRIMARY KEY,data TEXT NOT NULL,attempts INTEGER NOT NULL DEFAULT 0,next_run INTEGER NOT NULL DEFAULT 0,status TEXT NOT NULL DEFAULT 'pending');
  CREATE TABLE IF NOT EXISTS whatsapp_inbox(event_id TEXT PRIMARY KEY,payload TEXT NOT NULL,status TEXT NOT NULL DEFAULT 'pending',attempts INTEGER NOT NULL DEFAULT 0,next_run INTEGER NOT NULL DEFAULT 0,error TEXT,job_id TEXT,created_at TEXT NOT NULL);
  CREATE TABLE IF NOT EXISTS whatsapp_outbox(id TEXT PRIMARY KEY,recipient TEXT NOT NULL,phone_number_id TEXT NOT NULL,body TEXT NOT NULL,status TEXT NOT NULL DEFAULT 'pending',attempts INTEGER NOT NULL DEFAULT 0,next_run INTEGER NOT NULL DEFAULT 0,error TEXT,created_at TEXT NOT NULL);
+ CREATE TABLE IF NOT EXISTS chat_sync(id TEXT PRIMARY KEY,owner TEXT NOT NULL,job_id TEXT NOT NULL,next_run INTEGER NOT NULL DEFAULT 0,attempts INTEGER NOT NULL DEFAULT 0);
  CREATE TABLE IF NOT EXISTS knowledge(id TEXT PRIMARY KEY,data TEXT NOT NULL);
  `);this.db.prepare("UPDATE jobs SET status='pending' WHERE status='running'").run();}
  get(k,fallback=null){const r=this.db.prepare('SELECT v FROM kv WHERE k=?').get(k);try{return r?JSON.parse(r.v):fallback;}catch{return fallback;}}

@@ -11,12 +11,7 @@ const {Store}=require('../integration/store.cjs'),{Controller}=require('../integ
   const meta=await c.metadata(owner,{id:cid,section:'inspiration'},'metadata-buffer-test');assert.equal(meta.record.serverVersion,1);assert.equal(rt.records('conversations').length,0,'metadata acknowledgment must not wait on Google');
   await c.append(owner,cid,'inspiration',[{external_id:'user-buffer-one',role:'user',content:'naturaleza, desde barrancabermeja, 2 viajamos, presupuesto 3 millones de pesos',sent_at:new Date().toISOString()}],'append-buffer-test');
   const job=store.addJob('job-buffer-test',owner,cid,{section:'inspiration',user_message_id:'user-buffer-one',createdAt:new Date().toISOString()});const prepared=await c.prepare(job);assert(prepared.exploration);assert.equal(rt.records('conversations').length,0,'model context can be prepared while Google initializes');
-  const progress=events.filter(e=>e.type==='chat.progress');
-  assert.equal(progress.length,1);
-  assert.equal(progress[0].owner,owner);
-  assert.equal(progress[0].data.user_message_id,'user-buffer-one');
-  assert.match(progress[0].data.text,/San Gil/);
-  assert.doesNotMatch(progress[0].data.text,/presupuesto|pesos|millones|cupos|precio/i);
+  assert(!events.some(e=>e.type==='chat.progress'),'No canned progress messages');
   const {mentionsPartySize}=require('../integration/travel-discovery.cjs');
   assert(mentionsPartySize('Para dos viajeros',2));
   assert(!mentionsPartySize('En 2026 por 12 días',2));

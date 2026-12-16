@@ -85,11 +85,51 @@ class Controller{
   }
   return update;
  }
+ usesBuffer(section){return section==='inspiration'||!!this.config().streamChat;}
+ saveAdvice(job,message) {
+  const {owner,conversation_id:id}=job;
+  const current=this.assertConversation(owner,id);
+  const messages=[...current.messages.filter(m=>m.id!==message.id),message];
+  const saved={...current,messages,updatedAt:message.at};
+  // Persist the reply and the CRM outbox together. No network wait on the next turn.
+  const db=this.store.db;
+  db.exec('BEGIN IMMEDIATE');
+  let result;
+  try {
+   db.prepare('INSERT INTO chat_sync(id,owner,job_id) VALUES(?,?,?) ON CONFLICT(id) DO UPDATE SET job_id=excluded.job_id,next_run=0,attempts=0').run(id,owner,job.id);
+   const record=this.store.saveRecord(owner,'conversations',saved,current.serverVersion+1);
+   const update={collection:'conversations',version:record.serverVersion,record};
+   result={ok:true,data:{committed:true,updates:[update]}};
+   this.store.finishJob(job.id,result);
+   for (const recipient of [owner,'__owners__']) {
+    this.store.emit(recipient,'update',{updates:[update]},'advice:'+recipient+':'+job.id,recipient==='__owners__');
+   }
+   db.exec('COMMIT');
+  } catch(error) {db.exec('ROLLBACK');throw error;}
+  for (const recipient of [owner,'__owners__']) this.onEvent(recipient,'update',{updates:result.data.updates});
+  return result;
+ }
+ async syncAdvice() {
+  if(this.syncingAdvice)return;
+  const db=this.store.db;
+  const row=db.prepare('SELECT * FROM chat_sync WHERE next_run<=? ORDER BY next_run,rowid LIMIT 1').get(Date.now());
+  if(!row)return;
+  this.syncingAdvice=true;
+  try {
+   const conversation=this.assertConversation(row.owner,row.id);
+   await this.ensureBuffer(row.owner,conversation);
+   await this.buffer.flush(row.owner,conversation,[],row.job_id+'-chat');
+   db.prepare('DELETE FROM chat_sync WHERE id=? AND job_id=?').run(row.id,row.job_id);
+  } catch {
+   const delay=Math.min(300000,2000*2**row.attempts);
+   db.prepare('UPDATE chat_sync SET attempts=attempts+1,next_run=? WHERE id=? AND job_id=?').run(Date.now()+delay,row.id,row.job_id);
+  } finally { this.syncingAdvice=false; }
+ }
  async metadata(owner,record,requestId){
-  const known=this.assertConversation(owner,record.id);if(known){if(record.section&&record.section!==known.section)throw new GatewayError('CONTEXT_CONFLICT','Cada sección conserva su propia conversación.',false,409);if(known.section==='inspiration')void this.ensureBuffer(owner,known).catch(()=>{});return {collection:'conversations',version:known.serverVersion,record:known};}
+  const known=this.assertConversation(owner,record.id);if(known){if(record.section&&record.section!==known.section)throw new GatewayError('CONTEXT_CONFLICT','Cada sección conserva su propia conversación.',false,409);if(this.usesBuffer(known.section))void this.ensureBuffer(owner,known).catch(()=>{});return {collection:'conversations',version:known.serverVersion,record:known};}
   if(!sections.includes(record.section)||typeof record.id!=='string'||record.id.length>100)throw new GatewayError('INVALID_CONTEXT','Sección o conversación no válida.');
   const old=this.assertConversation(owner,record.id);if(old&&old.section!==record.section)throw new GatewayError('CONTEXT_CONFLICT','Cada sección conserva su propia conversación.',false,409);
-  if(record.section==='inspiration'){
+  if(this.usesBuffer(record.section)){
    const canonical={id:record.id,name:'Viajero web',section:record.section,sessionId:record.sessionId||'',messages:[],updatedAt:now(),status:'Pendiente',buffered:true};
    this.buffer.init(owner,canonical,requestId);
    return this.record(owner,'conversations',canonical,1,requestId);
@@ -106,7 +146,7 @@ class Controller{
   const allowed=messages.filter(m=>m.role==='user'||admin&&m.role==='operator').slice(0,12).map(m=>({external_id:String(m.external_id||'').slice(0,110),role:m.role,content:String(m.content||'').trim().slice(0,6000),sent_at:m.sent_at||now()}));
   if(!allowed.length)return [];
   if(allowed.some(m=>!m.external_id||!m.content))throw new GatewayError('INVALID_MESSAGE','El mensaje está vacío o no tiene identificador.');
-  if(section==='inspiration'){
+  if(this.usesBuffer(section)){
    if(!this.store.get('buffer-init:'+id)&&!old.buffered)await this.ensureBuffer(owner,old);
    const map=new Map((old.messages||[]).map(m=>[m.id,m]));for(const m of allowed)map.set(m.external_id,{id:m.external_id,role:m.role,text:m.content,at:m.sent_at});
    const saved=this.record(owner,'conversations',{...old,messages:[...map.values()],updatedAt:now()},Number(old.serverVersion||0)+1,requestId);
@@ -155,7 +195,7 @@ class Controller{
   if(local.section==='inspiration'&&!dialog.selected_departure)dialog.slots.destination=discovery.memory.selected_region||null;
   for(const k of ['origin','budget_minor','currency','departure_date','return_date'])if(discovery.memory[k]!==null)dialog.slots[k]=discovery.memory[k];
   this.saveDialog(job.owner,local.id,dialog);
-  const exploring=local.section==='inspiration'&&!dialog.selected_departure&&!/cartagena|san andres|santa marta|punta cana|cotiz|cupos|precios|reserva|apartar|planes publicados|opciones publicadas/.test(text);
+  const exploring=!this.config().streamChat&&local.section==='inspiration'&&!dialog.selected_departure&&!/cartagena|san andres|santa marta|punta cana|cotiz|cupos|precios|reserva|apartar|planes publicados|opciones publicadas/.test(text);
   if(!greeting&&!exploring&&local.section!=='bookings'&&!dialog.booking_id)offers=await this.catalog();
   const minimumSlots={...emptySlots(),...Object.fromEntries(Object.entries(dialog.slots).filter(([k])=>Object.prototype.hasOwnProperty.call(emptySlots(),k))),name:null,email:null,phone:null};
   const approved=this.store.db.prepare('SELECT data FROM knowledge LIMIT 100').all().map(r=>JSON.parse(r.data));
@@ -164,15 +204,6 @@ class Controller{
   const context={interaction:job.body.interaction,section:local.section,message:this.sanitize(last.text,profile),recent_messages:recent,travel_memory:discovery.memory,conversation_guide:exploring?{reply:discovery.reply,questions:discovery.questions,recommendations:discovery.recommendations}:null,known_slots:minimumSlots,contact_received:{name:!!profile.name,email:!!profile.email,phone:!!profile.phone,consent:!!profile.consent_at},state:dialog.booking_id?'registered':dialog.offer?'awaiting_confirmation':dialog.awaiting||'collecting',offers:offers.map(o=>({departure_id:o.departure.id,destination:o.trip.name,origin:o.departure.origin,date:o.departure.departure_date,days:o.trip.days,nights:o.trip.nights,available:o.available,demo:o.demo})),approved_knowledge:approvedKnowledge(approved).slice(0,3)};
   const prompt=fs.readFileSync(path.join(__dirname,exploring?'../agent/advisor-prompt.md':'../agent/classifier-prompt.md'),'utf8');const makeBody=model=>({model,messages:[{role:'system',content:prompt},{role:'user',content:JSON.stringify(exploring?{interaction:context.interaction,message:context.message,recent_messages:recent.slice(-3),travel_memory:context.travel_memory,guide:context.conversation_guide}:context)}],temperature:0.2,max_tokens:exploring?600:900,...(!exploring?{response_format:{type:'json_object'}}:{})});
   const requires_model=!greeting&&!dialog.booking_id&&dialog.awaiting!=='consent'&&dialog.awaiting!=='name'&&!dialog.offer;
-  // Only general geography may appear before inference. Never preview inventory or a transaction.
-  if (requires_model && exploring && discovery.recommendations_presented &&
-      !discovery.memory.selected_region && !/asesor|humano|queja|cancel|pago|pague|reembolso|comprobante|reclamo/.test(text)) {
-   const idea = discovery.recommendations.find(r => fold(r.destination) !== fold(discovery.memory.origin));
-   if (idea) this.onEvent(job.owner, 'chat.progress', {
-    conversation_id:local.id, user_message_id:last.id,
-    text:'Una primera idea es ' + idea.destination + '. ' + idea.reason.charAt(0).toUpperCase() + idea.reason.slice(1) + '.'
-   });
-  }
   const prepared={ok:true,section:local.section,requires_model,body:makeBody(this.config().model),fallback_body:makeBody(this.config().fallbackModel),context,last_message:last,profile,dialog,offers,discovery,exploring};
   this.store.set('prepared:'+job.id,prepared);return {ok:true,section:prepared.section,exploration:exploring,requires_model,body:prepared.body,fallback_body:prepared.fallback_body};
  }
@@ -297,7 +328,7 @@ class Controller{
  async complete(job,planner){
   if(job.status==='completed')return job.result;
   const exploring = this.store.get('prepared:'+job.id)?.exploring;
-  if (job.body.section === 'inspiration' && !exploring) {
+  if (this.usesBuffer(job.body.section) && !exploring) {
    const before = this.assertConversation(job.owner,job.conversation_id);
    await this.ensureBuffer(job.owner,before);
    await this.buffer.flush(job.owner,before,[],job.id+'-before');
@@ -311,10 +342,10 @@ class Controller{
     message: {id: externalId, role: 'assistant', text, at: now()}
    });
   }
-  if (job.body.section === 'inspiration' && exploring) await this.ensureBuffer(job.owner, local);
-  const reply=job.body.section==='inspiration'?await this.buffer.flush(job.owner,local,[{id:externalId,role:'assistant',text,at:now()}],job.id+'-reply'):await this.api('messages.append',{conversation_id:job.conversation_id,section:job.body.section,messages:[{external_id:externalId,role:'assistant',content:text,sent_at:now()}]},this.op(job.id,'reply'));
+  if (this.usesBuffer(job.body.section) && exploring) await this.ensureBuffer(job.owner, local);
+  const reply=this.usesBuffer(job.body.section)?await this.buffer.flush(job.owner,local,[{id:externalId,role:'assistant',text,at:now()}],job.id+'-reply'):await this.api('messages.append',{conversation_id:job.conversation_id,section:job.body.section,messages:[{external_id:externalId,role:'assistant',content:text,sent_at:now()}]},this.op(job.id,'reply'));
   const message={id:externalId,role:'assistant',text,at:now()},messages=new Map((local.messages||[]).map(m=>[m.id,m]));messages.set(message.id,message);
-  const remoteVersion=reply.data.changes.find(c=>c.entity==='conversations')?.version||local.serverVersion,version=job.body.section==='inspiration'?Math.max(Number(local.serverVersion||0)+1,remoteVersion):remoteVersion;
+  const remoteVersion=reply.data.changes.find(c=>c.entity==='conversations')?.version||local.serverVersion,version=this.usesBuffer(job.body.section)?Math.max(Number(local.serverVersion||0)+1,remoteVersion):remoteVersion;
   if(decision.offer){const dialog=this.dialog(job.owner,job.conversation_id);if(dialog.offer){dialog.offer.message_id=externalId;dialog.offer.displayed=true;this.saveDialog(job.owner,job.conversation_id,dialog);}}
   const update=this.record(job.owner,'conversations',{...local,messages:[...messages.values()],updatedAt:message.at,status:decision.handoff?'En atención':'Pendiente'},version,job.id);
   if(decision.booking){const booking=decision.booking,detail={committed:true,source:'backend',booking,conversation_id:job.conversation_id,section:job.body.section},dedupe='booking.confirmed:'+booking.id+':'+booking.version;if(this.store.emit(job.owner,'booking.confirmed',detail,dedupe))this.onEvent(job.owner,'booking.confirmed',detail);this.notifyOwners('booking.confirmed',detail,dedupe);}

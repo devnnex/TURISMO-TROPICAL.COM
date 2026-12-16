@@ -5,12 +5,13 @@
   const $=selector=>document.querySelector(selector);
   let active=sections.some(s=>s.id===location.hash.slice(1))?location.hash.slice(1):'inspiration';
   const pending=new Set();
+  const streams = new Map();
   const previews = new Map();
   const notices = new Map();
   const followUps = new Map();
   const interactions = new Map();
   function visibleConversation(conversation) {
-    const preview = previews.get(conversation?.id);
+    const preview = previews.get(conversation?.id) || streams.get(conversation?.id);
     if (!preview || conversation.messages.some(m => m.id === preview.id)) return conversation;
     return {...conversation, messages:[...conversation.messages, preview]};
   }
@@ -20,7 +21,7 @@
   $('#typingIndicator').after(replyStatus);
   function renderProgress(conversation) {
     const id = conversation?.id;
-    const waiting = pending.has(id) && !previews.has(id);
+    const waiting = pending.has(id) && !previews.has(id) && !streams.has(id);
     $('#typingIndicator').hidden = !waiting;
     replyStatus.textContent = notices.get(id) || '';
     replyStatus.hidden = !replyStatus.textContent;
@@ -32,15 +33,11 @@
     const lastUser = conversation?.messages.filter(m => m.role === 'user').at(-1);
     return !!lastUser?.id && lastUser.id === detail.user_message_id;
   }
-  window.addEventListener('tt:chat-progress', ({detail}) => {
-    if (!detail.text?.trim() || !isPendingTurn(detail)) return;
-    notices.set(detail.conversation_id,detail.text);
-    const conversation = currentConversation();
-    if (conversation?.id !== detail.conversation_id) return;
-    const scroll = $('#chatScroll');
-    const nearEnd = scroll.scrollHeight - scroll.scrollTop - scroll.clientHeight < 96;
-    renderProgress(conversation);
-    if (nearEnd) scrollBottom();
+  window.addEventListener('tt:chat-delta', ({detail}) => {
+    if (!detail.message?.text?.trim() || !isPendingTurn(detail)) return;
+    const id = detail.conversation_id;
+    streams.set(id,{...detail.message,streaming:true});
+    if (currentConversation()?.id === id) renderConversation();
   });
   window.addEventListener('tt:chat-preview', ({detail}) => {
     const id = detail.conversation_id;
@@ -116,7 +113,7 @@
       if (!conversation) {
         conversation = {
           id:cid, name:'Viajero web', section:sid, sessionId:data.clientSession.id,
-          messages:[{id:cid+'.m0',role:'assistant',text:section(sid).welcome,at:now}],
+          messages:TT.sync?.enabled ? [] : [{id:cid+'.m0',role:'assistant',text:section(sid).welcome,at:now}],
         };
         data.conversations.push(conversation);
         data.clientSession.threads[sid]=cid;
@@ -169,6 +166,7 @@
     const id = detail.conversation_id;
     pending.delete(id);
     notices.delete(id);
+    streams.delete(id);
     previews.delete(id);
     // applyUpdates dispatches this event before the new record is visible.
     queueMicrotask(() => {
@@ -182,8 +180,9 @@
   });
   window.addEventListener('tt:chat-error',({detail})=>{
     const id = detail.conversation_id;
-    if (!pending.has(id)) return;
+    if (!pending.has(id) || (detail.user_message_id && !isPendingTurn(detail))) return;
     pending.delete(id);
+    streams.delete(id);
     previews.delete(id);
     const next = followUps.get(id);
     if (next) {

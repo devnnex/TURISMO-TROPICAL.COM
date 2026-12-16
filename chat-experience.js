@@ -55,13 +55,20 @@
     const keys=new Set();
     messages.forEach((message,index)=>{
       const id=message.id||`${conversation.id}.m${index}`;keys.add(id);const signature=JSON.stringify([message.role,message.text,message.cta,real]);let cached=nodes.get(id);
-      if(!cached||cached.signature!==signature){
+      if(cached?.streaming && message.role==='assistant'){
+        const bubble=cached.node.querySelector('.message-bubble');
+        bubble.innerHTML=formatText(message.text);
+        cached.signature=signature;
+        cached.streaming=!!message.streaming;
+        if(!cached.streaming)announcer.textContent='Tropi respondió: '+bubble.textContent;
+
+      } else if(!cached||cached.signature!==signature){
         if(cached)finish(id);
         const template=document.createElement('template');template.innerHTML=html(message);const node=template.content.firstElementChild;if(!node)return;node.dataset.messageId=id;
         if(cached)cached.node.replaceWith(node);else list.append(node);
         const fresh=!cached&&!changed;
-        cached={node,signature};nodes.set(id,cached);
-        if(fresh&&real&&message.role==='assistant'){lastResponseId=id;reveal(id,node.querySelector('.message-bubble'),String(message.text||''));}
+        cached={node,signature,streaming:!!message.streaming};nodes.set(id,cached);
+        if(fresh&&real&&!message.streaming&&message.role==='assistant'){lastResponseId=id;reveal(id,node.querySelector('.message-bubble'),String(message.text||''));}
       }
     });
     for(const [id,cached]of nodes)if(!keys.has(id)){finish(id);cached.node.remove();nodes.delete(id);}

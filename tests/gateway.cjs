@@ -8,7 +8,20 @@ const {createRuntime}=require('./apps-script-mock.cjs');const {createGateway,rep
  assert.equal(reportedModel('gpt-4o-mini-unexpected',models),null);
  const root=fs.mkdtempSync(path.join(os.tmpdir(),'tt-http-')),runtime=createRuntime();runtime.state.clock=Date.now();runtime.call('instalarTurismoTropical');
  fs.writeFileSync(path.join(root,'.env'),'TT_SESSION_SECRET=test-session-secret-for-isolated-tests-only\nTT_ADMIN_USER=owner\nTT_ADMIN_PASSWORD=test-owner-password\n');
- let gateway;gateway=createGateway({root,backendCall:(a,p,id,role)=>{runtime.state.clock=Date.now();return runtime.post(a,p,{id,role});},fetchWorkflow:async(url,options)=>{const job=gateway.store.ticket(JSON.parse(options.body).ticket);await gateway.controller.prepare(job);const result=await gateway.controller.complete(job,null);return {ok:true,json:async()=>result};}});
+ let gateway;gateway=createGateway({root,backendCall:(a,p,id,role)=>{runtime.state.clock=Date.now();return runtime.post(a,p,{id,role});},fetchWorkflow:async(url,options)=>{const job=gateway.store.ticket(JSON.parse(options.body).ticket);if(url.endsWith('turismo-tropical-stream-v1')){
+    const response=await fetch(base+'/internal/agent/advice',{method:'POST',body:options.body});
+    assert(response.ok);
+    const {input}=await response.json();
+    assert.equal(JSON.parse(input).message,'Quiero conocer la montaña');
+    assert.equal((await fetch(base+'/internal/agent/advice',{method:'POST',body:options.body})).status,401);
+    const stream=new ReadableStream({start(ctrl){
+      const frame=(type,content)=>ctrl.enqueue(Buffer.from(JSON.stringify({type,content})+'\n'));
+      frame('begin');frame('item','En la montaña');
+      setTimeout(()=>{frame('item',' puedes caminar.');frame('end');ctrl.close();},350);
+    }});
+    return new Response(stream);
+   }
+   await gateway.controller.prepare(job);const result=await gateway.controller.complete(job,null);return {ok:true,json:async()=>result};}});
  const server=createServer({root:path.resolve(__dirname,'..'),gateway});await new Promise(r=>server.listen(0,'127.0.0.1',r));const base='http://127.0.0.1:'+server.address().port;
  const {chromium}=require('playwright');const browser=await chromium.launch({executablePath:process.env.BROWSER_PATH||'C:/Program Files/Google/Chrome/Application/chrome.exe',headless:true});
  try{
@@ -21,6 +34,13 @@ const {createRuntime}=require('./apps-script-mock.cjs');const {createGateway,rep
   const csrf=await client.request.post(base+'/api/admin/logout',{headers:{Origin:'https://attacker.example'},data:{}});assert.equal(csrf.status(),403);
   for(const file of ['/.env','/code.gs','/integration/gateway.cjs','/.runtime/turismo.sqlite'])assert.equal((await client.request.get(base+file)).status(),404);
   console.log('PASS Real admin login, owner-only push, ticket validation, CSRF and private static files');
+  await page.locator('#chatInput').fill('Quiero conocer la montaña');
+  await page.locator('#chatForm').evaluate(f=>f.requestSubmit());
+  await page.waitForFunction(()=>document.querySelector('.assistant .message-bubble')?.textContent==='En la montaña');
+  await page.waitForFunction(()=>TT.read().conversations.some(c=>c.messages.at(-1)?.text==='En la montaña puedes caminar.'));
+  assert.equal(await page.locator('.assistant .message-bubble').count(),1);
+  assert.equal(await page.locator('.assistant .message-bubble').textContent(),'En la montaña puedes caminar.');
+  console.log('PASS Stream renders before completion, consumes the ticket once and saves one answer');
   await page.locator('[data-section="national"]').click();
   async function say(text,expected){await page.locator('#chatInput').fill(text);await page.locator('#chatForm').evaluate(f=>f.requestSubmit());try{await page.waitForFunction(t=>document.querySelector('#messages').textContent.includes(t),expected,{timeout:15000});}catch(e){console.error('EXPECTED',expected,'UI',await page.locator('#messages').textContent(),'JOBS',gateway.store.db.prepare('SELECT id,status,error FROM jobs').all(),'SYNC',await page.evaluate(()=>TT.sync.getStatus()));throw e;}await page.waitForFunction(()=>document.querySelector('#typingIndicator').hidden);}
   await say('Quiero viajar a Cartagena','Cuántos adultos');await say('Somos dos adultos y sin menores','nombre');await say('Me llamo Ana Ejemplo, mi correo es ana-gateway@example.com','Autorizas');await say('Sí autorizo','Total final de ejemplo');

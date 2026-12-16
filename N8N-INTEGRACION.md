@@ -8,19 +8,19 @@ Entrada local: `POST http://127.0.0.1:5678/webhook/turismo-tropical-agent-v1`. E
 
 `.env` contiene URL de Apps Script, clave HMAC del workflow, dirección de n8n, usuario y contraseña del propietario, secreto de sesión y modelos. `.env.example` contiene ejemplos sin claves reales.
 
-El workflow llama directamente a OpenAI con `gpt-4o-mini` y una credencial de OpenAI configurada en n8n. Una salida inválida usa el respaldo determinista, sin una segunda llamada al modelo. `n8n/turismo-tropical.sdk.js` contiene el grafo; `n8n/build-workflow.cjs` regenera sus validaciones desde la política local.
+## Conversación en directo
 
-## Contrato interno
+Importa y publica también `n8n/tropi-stream.workflow.json` con la credencial OpenAI de Turismo Tropical. En el VPS usa `node deploy/tropi/workflow.cjs ID_DE_CREDENCIAL stream` para preparar la importación. El nodo de modelo de este flujo utiliza GPT-4o mini. Configura el modelo en ese nodo si cambia la cuenta. El flujo operativo original sigue atendiendo reservas y voz.
+
+El servidor envía solo un ticket al webhook privado `turismo-tropical-stream-v1`. El flujo obtiene el contexto una vez en `/internal/agent/advice` y transmite eventos de n8n al servidor. Este entrega fragmentos efímeros únicamente a la sesión correspondiente. Guarda la respuesta completa en SQLite junto con el trabajo de sincronización a Google. Un flujo interrumpido genera un aviso de reintento y no registra una respuesta incompleta. Si el cliente pierde los eventos, puede recuperar el texto completo por sincronización.
+
+## Operaciones verificadas
 
 `POST /internal/agent/prepare` recibe `{ticket}`. Ese ticket aleatorio pertenece a un trabajo persistido y vence a los quince minutos. El gateway recupera la seccion, el mensaje del turno, el contexto anonimizado y el inventario publicado. Devuelve el cuerpo de solicitud para una inferencia del modelo.
 
-Los saludos y varios pasos inequívocos se resuelven sin inferencia. Si GPT-4o mini falla o devuelve una salida inválida, el controlador usa reglas locales; no hace una segunda llamada al modelo.
-
-En la fase de inspiracion el modelo redacta en lenguaje natural con memoria del viaje y preguntas pendientes. La validacion adapta la respuesta al contrato interno. Los otros pasos mantienen JSON estricto. El gateway usa reglas locales si GPT-4o mini excede el tiempo limite. Una respuesta tardia no crea un mensaje o una reserva duplicada.
-
 `POST /internal/agent/complete` recibe `{ticket,planner}`. Verifica el contrato, aplica reglas, firma operaciones de Apps Script y persiste la respuesta. El modelo no puede elegir acciones arbitrarias del backend. Confirmar exige una oferta presentada, vigente, en la conversación correcta, sin cambios pendientes y con aceptación contextual.
 
-La fase de inspiración usa `ConversationBuffer`: el acuse inicial significa conservación duradera en el gateway, y la creación de la conversación en Google se solapa con la inferencia. El cierre del turno confirma en Google el lote de usuario y asistente. Si se pasa a una cotización, el historial pendiente se confirma antes de construir operaciones financieras. Los historiales anteriores se migran comprobando su sesión y sin perder el mensaje nuevo.
+El servidor conserva los mensajes en SQLite y sincroniza el historial antes de una operación de reserva.
 
 `/api/events` entrega actualizaciones por sesión. El propietario autenticado recibe los eventos de la agencia. `sync.pull` recupera eventos perdidos tras una desconexión. La rapidez de la interfaz no significa que Google o el modelo hayan terminado la operación.
 
@@ -28,7 +28,7 @@ La fase de inspiración usa `ConversationBuffer`: el acuse inicial significa con
 
 - La reserva interna no emite servicios con proveedores externos.
 - El inventario inicial es simulado; reemplázalo por información aprobada antes de ofrecer viajes reales.
-- GPT-4o mini recibe una sola llamada en el flujo normal. La salida queda limitada a 600 tokens para asesoria y 900 para clasificacion; los casos invalidos usan reglas deterministas sin otra inferencia.
+- GPT-4o mini recibe una sola llamada en el flujo normal. La salida queda limitada a 650 tokens para asesoría y 900 para clasificacion; los casos invalidos usan reglas deterministas sin otra inferencia.
 - La mejora editorial requiere aprobación del propietario. No hay autoentrenamiento de pesos ni autopublicación de conversaciones.
 - Mantén servidor y n8n disponibles. La cola reside en el servidor y continúa aunque el viajero cierre la pestaña.
 - Cambiar `agent/policy.cjs` o el adaptador exige regenerar y actualizar los nodos Code y publicar el workflow. El prompt compacto se lee al preparar cada trabajo nuevo.

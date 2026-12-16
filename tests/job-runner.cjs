@@ -1,6 +1,16 @@
 'use strict';
 const assert=require('node:assert/strict');const {runAgentJob}=require('../integration/job-runner.cjs');
 (async()=>{
+ const {readAdvice,needsOperation}=require('../integration/advice.cjs');
+ assert.equal(needsOperation('Hola','inspiration',{}),false);
+ assert.equal(needsOperation('¿Por qué necesitas mi nombre?','national',{awaiting:'name'}),false);
+ assert.equal(needsOperation('Acepto las condiciones y confirmo la reserva','national',{offer:{}}),true);
+ const data=Buffer.from(['begin','item','end'].map(type=>JSON.stringify({type,content:type==='item'?'¡Sí! 🌴':''})).join('\n'));
+ const split=new Response(new ReadableStream({start(c){for(const byte of data)c.enqueue(Uint8Array.of(byte));c.close();}}));
+ assert.equal(await readAdvice(split,()=>{}),'¡Sí! 🌴');
+ await assert.rejects(readAdvice(new Response('{"type":"begin"}\n{"type":"item","content":"Hola"}'),()=>{}),/INCOMPLETE/);
+ await assert.rejects(readAdvice(new Response('{"type":"begin"}\n{"type":"item","content":"Reserva confirmada"}'),()=>{}),/REVIEW_REQUIRED/);
+ console.log('PASS Conversation routing, split UTF-8 chunks, incomplete and unverified responses');
  const alive=setInterval(()=>{},100);
  try{
   let status='running',calls=0,aborted=false;const kv=new Map([['prepared:probe',{exploring:true}]]),store={get:k=>kv.get(k),set:(k,v)=>kv.set(k,v),job:()=>({status})},job={id:'probe',ticket:'test-ticket'},inflight=new Map();

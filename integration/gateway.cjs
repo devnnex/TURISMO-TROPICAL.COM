@@ -1,6 +1,7 @@
 'use strict';
 const fs=require('node:fs');const path=require('node:path');const crypto=require('node:crypto');
 const {Store}=require('./store.cjs');const {runAgentJob}=require('./job-runner.cjs');const {Controller,GatewayError,hash}=require('./controller.cjs');const {createPushService}=require('./push-service.cjs');
+const {planAdvice,runAdvice}=require('./advice.cjs');
 const sections=['inspiration','national','international','getaways','flights','bookings'];
 const parseEnv=file=>{try{return Object.fromEntries(fs.readFileSync(file,'utf8').split(/\r?\n/).filter(s=>/^\s*[A-Z][A-Z0-9_]*\s*=/.test(s)).map(s=>{const i=s.indexOf('=');return[s.slice(0,i).trim(),s.slice(i+1).trim().replace(/^(['"])(.*)\1$/,'$2')];}));}catch{return {};}};
 const json=(res,status,data)=>{res.writeHead(status,{'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store','X-Content-Type-Options':'nosniff'});res.end(JSON.stringify(data));};
@@ -16,7 +17,7 @@ function reportedModel(model, {model:primary, fallbackModel}) {
 }
 function createGateway({root,store:providedStore,backendCall,fetchWorkflow=fetch}){
  const store=providedStore||new Store(path.join(root,'.runtime/turismo.sqlite')),streams=new Set(),inflight=new Map(),runningOwners=new Set(),rate=new Map();let stopped=false,workerTimer;
- const config=()=>{const e={...parseEnv(path.join(root,'.env')),...process.env};return {appsScriptUrl:e.TT_APPS_SCRIPT_URL||'',hmacKey:e.TT_WORKFLOW_HMAC_KEY||'',adminKey:e.TT_ADMIN_HMAC_KEY||'',n8nUrl:e.TT_N8N_AGENT_URL||'http://127.0.0.1:5678/webhook/turismo-tropical-agent-v1',model:e.TT_MODEL||'gpt-4o-mini',fallbackModel:e.TT_MODEL_FALLBACK||'gpt-4o-mini',adminUser:e.TT_ADMIN_USER||'admin',adminPassword:e.TT_ADMIN_PASSWORD||'',sessionSecret:e.TT_SESSION_SECRET||'',publicOrigin:e.TT_PUBLIC_ORIGIN||'http://127.0.0.1:4173',vapidSubject:e.TT_VAPID_SUBJECT||'https://localhost',whatsappVerifyToken:e.TT_WHATSAPP_VERIFY_TOKEN||'',whatsappAppSecret:e.TT_WHATSAPP_APP_SECRET||'',whatsappAccessToken:e.TT_WHATSAPP_ACCESS_TOKEN||'',whatsappPhoneNumberId:e.TT_WHATSAPP_PHONE_NUMBER_ID||'',whatsappGraphVersion:e.TT_WHATSAPP_GRAPH_VERSION||'v27.0'};};
+ const config=()=>{const e={...parseEnv(path.join(root,'.env')),...process.env};return {streamChat:true,appsScriptUrl:e.TT_APPS_SCRIPT_URL||'',hmacKey:e.TT_WORKFLOW_HMAC_KEY||'',adminKey:e.TT_ADMIN_HMAC_KEY||'',n8nUrl:e.TT_N8N_AGENT_URL||'http://127.0.0.1:5678/webhook/turismo-tropical-agent-v1',model:e.TT_MODEL||'gpt-4o-mini',fallbackModel:e.TT_MODEL_FALLBACK||'gpt-4o-mini',adminUser:e.TT_ADMIN_USER||'admin',adminPassword:e.TT_ADMIN_PASSWORD||'',sessionSecret:e.TT_SESSION_SECRET||'',publicOrigin:e.TT_PUBLIC_ORIGIN||'http://127.0.0.1:4173',vapidSubject:e.TT_VAPID_SUBJECT||'https://localhost',whatsappVerifyToken:e.TT_WHATSAPP_VERIFY_TOKEN||'',whatsappAppSecret:e.TT_WHATSAPP_APP_SECRET||'',whatsappAccessToken:e.TT_WHATSAPP_ACCESS_TOKEN||'',whatsappPhoneNumberId:e.TT_WHATSAPP_PHONE_NUMBER_ID||'',whatsappGraphVersion:e.TT_WHATSAPP_GRAPH_VERSION||'v27.0'};};
  const voiceFiles=new Map();
  const push=createPushService({keysPath:path.join(root,'.runtime/vapid.json'),subject:config().vapidSubject,store});
  function publish(owner,type,data){for(const stream of streams){if(!store.session(stream.session.id))continue;if(stream.session.id===owner||owner==='__owners__'&&stream.session.role==='admin'){stream.res.write(`event: ${type}\ndata: ${JSON.stringify(data)}\n\n`);}}}
@@ -27,7 +28,23 @@ function createGateway({root,store:providedStore,backendCall,fetchWorkflow=fetch
  function setCookie(res,s,req){if(req&&fromPages(req)){res.setHeader('Set-Cookie',`tt_pages=${cookie(s.id)}; Path=/api; HttpOnly; Secure; SameSite=None; Partitioned; Max-Age=2592000`);return;}res.setHeader('Set-Cookie',`tt_session=${cookie(s.id)}; Path=/; HttpOnly; SameSite=Lax; Max-Age=2592000${config().publicOrigin.startsWith('https:')?'; Secure':''}`);}
  function origin(req){const given=req.headers.origin;if(given&&!fromPages(req)&&given!==config().publicOrigin&&given!==`http://${req.headers.host}`)throw new GatewayError('ORIGIN_DENIED','Origen no autorizado.',false,403);}
  function limit(req,key,max=120){const id=key+':'+((process.env.TT_PAGES_ORIGIN&&req.headers['x-tropi-client-ip'])||req.socket.remoteAddress||''),old=rate.get(id)||{n:0,until:Date.now()+60000};if(old.until<Date.now()){old.n=0;old.until=Date.now()+60000;}old.n++;rate.set(id,old);if(rate.size>2000){for(const [k,v]of rate)if(v.until<Date.now())rate.delete(k);}if(old.n>max)throw new GatewayError('RATE_LIMIT','Espera un momento antes de continuar.',true,429);}
- function worker(){clearTimeout(workerTimer);if(stopped)return;for(const job of store.pendingJobs()){if(runningOwners.has(job.owner)||runningOwners.size>=3)continue;runningOwners.add(job.owner);store.runJob(job.id);(async()=>{try{await runAgentJob({job,store,controller,config,fetchWorkflow,inflight});}catch(error){if(store.job(job.id).status!=='completed'){store.retryJob(job.id,error.code||error.message||'N8N_UNAVAILABLE');if(store.job(job.id).status==='failed'){const detail={conversation_id:job.conversation_id,message:'El asistente necesita que el equipo revise este mensaje. Tu solicitud sigue guardada.'};if(store.emit(job.owner,'chat.failed',detail,'chat.failed:'+job.id))publish(job.owner,'chat.failed',detail);}}}finally{runningOwners.delete(job.owner);}})();}workerTimer=setTimeout(worker,500);workerTimer.unref();}
+ const contexts=new Map();
+ async function handleTurn(job) {
+  const plan=planAdvice(job,controller);
+  if(!plan)return runAgentJob({job,store,controller,config,fetchWorkflow,inflight});
+  try {
+   return await runAdvice({job,controller,store,config,fetchWorkflow,publish,contexts,plan});
+  } catch(error) {
+   if(store.job(job.id).status==='completed')return;
+   // No invented answer, repeated charges or replay of half an interrupted response.
+   store.db.prepare("UPDATE jobs SET status='failed',error=? WHERE id=?").run(
+    /^ADVICE_[A-Z_]+$/.test(error.message)?error.message:'ADVICE_UNAVAILABLE',job.id);
+   const detail={conversation_id:job.conversation_id,user_message_id:job.body.user_message_id,
+    message:'Se interrumpió la respuesta de Tropi. Tu mensaje sigue en el chat. Vuelve a enviarlo para reintentar.'};
+   if(store.emit(job.owner,'chat.failed',detail,'chat.failed:'+job.id))publish(job.owner,'chat.failed',detail);
+  }
+ }
+ function worker(){clearTimeout(workerTimer);if(stopped)return;void controller.syncAdvice().catch(()=>{});for(const job of store.pendingJobs()){if(runningOwners.has(job.owner)||runningOwners.size>=3)continue;runningOwners.add(job.owner);store.runJob(job.id);(async()=>{try{await handleTurn(job);}catch(error){if(store.job(job.id).status!=='completed'){store.retryJob(job.id,error.code||error.message||'N8N_UNAVAILABLE');if(store.job(job.id).status==='failed'){const detail={conversation_id:job.conversation_id,message:'El asistente necesita que el equipo revise este mensaje. Tu solicitud sigue guardada.'};if(store.emit(job.owner,'chat.failed',detail,'chat.failed:'+job.id))publish(job.owner,'chat.failed',detail);}}}finally{runningOwners.delete(job.owner);}})();}workerTimer=setTimeout(worker,500);workerTimer.unref();}
  store.recoverWhatsAppQueues();worker();
  let pushBusy=false;const pushTimer=setInterval(async()=>{if(pushBusy||stopped)return;pushBusy=true;try{for(const item of store.pendingPush()){try{const result=await (item.data.request ? push.sendRequest(item.data) : push.sendBooking(item.data));store.finishPush(item.k,Number(result.failed||0)>0);}catch{store.finishPush(item.k,true);}}}finally{pushBusy=false;}},1200);pushTimer.unref();
  const epoch=store.get('epoch')||store.set('epoch',crypto.randomUUID());
@@ -55,9 +72,9 @@ function createGateway({root,store:providedStore,backendCall,fetchWorkflow=fetch
    const remote=await controller.read('requests',intent.id,requestId),payload={id:intent.id,expected_version:Number(remote.version)};if(status)payload.status=status;if(typeof intent.patch?.notes==='string')payload.notes=intent.patch.notes;
    const saved=await controller.api('requests.upsert',payload,controller.op(requestId,'admin-request'));data.updates=[controller.record(target.owner,'requests',{...target.record,...(status?{status:intent.patch.status}:{}),...(payload.notes!==undefined?{notes:payload.notes}:{})},saved.data.version,requestId)];
   }else if(s.role==='admin'&&target&&intent.type==='record.patch'&&intent.collection==='conversations'){
-   if(target.record.section==='inspiration'){await controller.ensureBuffer(target.owner,target.record);await controller.buffer.flush(target.owner,target.record,[],requestId+'-admin-before');}
-   const remote=target.record.section==='inspiration'?await controller.read('conversations',intent.id,requestId):null;const statuses={'Pendiente':'open','En atenci\u00f3n':'assigned','Resuelta':'resolved'},payload={id:intent.id,section:target.record.section,expected_version:remote?Number(remote.version):target.record.serverVersion};if(statuses[intent.patch?.status])payload.status=statuses[intent.patch.status];
-   const saved=await controller.api('conversations.upsert',payload,controller.op(requestId,'admin-conversation'));data.updates=[controller.record(target.owner,'conversations',{...target.record,...(payload.status?{status:intent.patch.status}:{})},target.record.section==='inspiration'?Math.max(target.record.serverVersion+1,saved.data.version):saved.data.version,requestId)];
+   if(controller.usesBuffer(target.record.section)){await controller.ensureBuffer(target.owner,target.record);await controller.buffer.flush(target.owner,target.record,[],requestId+'-admin-before');}
+   const remote=controller.usesBuffer(target.record.section)?await controller.read('conversations',intent.id,requestId):null;const statuses={'Pendiente':'open','En atenci\u00f3n':'assigned','Resuelta':'resolved'},payload={id:intent.id,section:target.record.section,expected_version:remote?Number(remote.version):target.record.serverVersion};if(statuses[intent.patch?.status])payload.status=statuses[intent.patch.status];
+   const saved=await controller.api('conversations.upsert',payload,controller.op(requestId,'admin-conversation'));data.updates=[controller.record(target.owner,'conversations',{...target.record,...(payload.status?{status:intent.patch.status}:{})},controller.usesBuffer(target.record.section)?Math.max(target.record.serverVersion+1,saved.data.version):saved.data.version,requestId)];
   }else if(intent.type==='record.patch'&&intent.collection==='conversations'){
    data.updates=[await controller.metadata(s.id,{...intent.patch,id:intent.id},requestId)];
   }else if(intent.type==='messages.append'){
@@ -166,6 +183,12 @@ function createGateway({root,store:providedStore,backendCall,fetchWorkflow=fetch
    }
    if(url.pathname.startsWith('/internal/')){
     if(req.method!=='POST')throw new GatewayError('METHOD_NOT_ALLOWED','Usa POST.',false,405);const p=await body(req);const job=store.ticket(p.ticket);if(!job||Date.now()-Date.parse(job.body.createdAt)>15*60000)throw new GatewayError('UNAUTHORIZED','Ticket no válido o vencido.',false,401);
+    if(url.pathname==='/internal/agent/advice'){
+     const context=contexts.get(job.id);
+     if(!context||job.status!=='running')throw new GatewayError('UNAUTHORIZED','Turno no disponible.',false,401);
+     contexts.delete(job.id);
+     return json(res,200,context);
+    }
     if(url.pathname==='/internal/agent/prepare'){if(job.status==='completed')return json(res,200,{ok:true,requires_model:false,section:job.body.section});return json(res,200,await controller.prepare(job));}
     if(url.pathname==='/internal/agent/complete'){if(job.status==='completed')return json(res,200,job.result);let task=inflight.get(job.id);if(!task){store.set('inference:'+job.id,{model:reportedModel(p.model,config()),valid:!!p.planner,at:new Date().toISOString()});task=controller.complete(job,p.planner||null).finally(()=>inflight.delete(job.id));inflight.set(job.id,task);}return json(res,200,await task);}
     throw new GatewayError('NOT_FOUND','Ruta no disponible.',false,404);

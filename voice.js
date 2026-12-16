@@ -34,6 +34,7 @@
       if (draft.length > input.maxLength) { announce('El mensaje es demasiado largo. Graba una nota más corta.'); return; }
       input.value = draft;
       input.dispatchEvent(new Event('input', {bubbles:true}));
+      window.dispatchEvent(new Event('tt:voice-ready'));
       announce('Revisa el texto y toca Enviar.');
     } catch {
       announce('No pudimos transcribir. Toca el micrófono para reintentar.');

@@ -272,6 +272,18 @@ function createPushService({ keysPath, subject, store, sendNotification } = {}) 
           reference: String(booking.reference || id).slice(0, 100),
         },
       });
+    return deliverToOwners(id, version, payload);
+  }
+  async function sendRequest(detail) {
+    if (detail?.committed !== true || detail.source !== 'backend' || !detail.request?.id)
+      return {accepted:false, sent:0};
+    const id = identifier(detail.request.id, 'request_id');
+    const payload = JSON.stringify({
+      type: 'request.created', committed: true, source: 'backend', request: {id, version:1},
+    });
+    return deliverToOwners('request:' + id, 1, payload);
+  }
+  async function deliverToOwners(id, version, payload) {
     const rows = (await list()).filter(
       (row) => typeof row.owner_id === 'string' && row.owner_id && typeof row.endpoint === 'string',
     );
@@ -295,6 +307,6 @@ function createPushService({ keysPath, subject, store, sendNotification } = {}) 
     await Promise.all(Array.from({ length: Math.min(4, rows.length) }, worker));
     return summary;
   }
-  return Object.freeze({ publicKey: keys.publicKey, subscribe, unsubscribe, sendBooking });
+  return Object.freeze({ publicKey: keys.publicKey, subscribe, unsubscribe, sendBooking, sendRequest });
 }
 module.exports = { createPushService, validateSubscription, validEndpoint };

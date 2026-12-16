@@ -6,8 +6,27 @@
  function connection(state,message){window.TT_REMOTE.state=state;document.documentElement.dataset.connection=state;const caption=document.querySelector('.composer-caption>button');if(caption)caption.textContent=message;window.dispatchEvent(new CustomEvent('tt:connection-state',{detail:{state,message}}));}
  if(api&&!explicitDemo){if(admin){location.replace(api+'/admin.html'+location.hash);return;}const link=document.querySelector('.admin-link');if(link)link.href=api+'/admin.html';}
  async function request(url,payload){const response=await fetch(api+url,{method:payload?'POST':'GET',credentials,headers:payload?{'Content-Type':'application/json'}:{},body:payload?JSON.stringify(payload):undefined,cache:'no-store',signal:AbortSignal.timeout(12000)});const result=await response.json();if(!response.ok||!result.ok)throw new Error(result.error?.message||'No fue posible conectar con la agencia.');return result.data;}
- function displayEvent(type,detail){if(type==='update')TT.sync.applyUpdates(detail.updates||[]);else if(type==='chat.failed'){window.dispatchEvent(new CustomEvent('tt:chat-error',{detail}));TT.toast(detail.message,'info');}else if(type==='booking.confirmed'&&detail?.committed===true&&detail.source==='backend'&&detail.booking?.status==='confirmed')window.dispatchEvent(new CustomEvent('tt:booking-confirmed',{detail}));}
- function live(){events?.close();if(api||location.hostname.endsWith('.trycloudflare.com'))return;events=new EventSource('/api/events',{withCredentials:true});events.addEventListener('update',e=>{try{displayEvent('update',JSON.parse(e.data));}catch{}});events.addEventListener('chat.failed',e=>{try{displayEvent('chat.failed',JSON.parse(e.data));}catch{}});events.addEventListener('booking.confirmed',e=>{try{displayEvent('booking.confirmed',JSON.parse(e.data));}catch{}});}
+ function displayEvent(type,detail) {
+  if (type === 'update') TT.sync.applyUpdates(detail.updates || []);
+  if (type === 'chat.preview') window.dispatchEvent(new CustomEvent('tt:chat-preview',{detail}));
+  if (type === 'chat.failed') window.dispatchEvent(new CustomEvent('tt:chat-error',{detail}));
+  if (!detail?.committed || detail.source !== 'backend') return;
+  if (type === 'booking.confirmed' && detail.booking?.status === 'confirmed')
+   window.dispatchEvent(new CustomEvent('tt:booking-confirmed',{detail}));
+  if (type === 'request.created' && admin && current?.role === 'admin')
+   window.dispatchEvent(new CustomEvent('tt:request-created',{detail}));
+ }
+ function live() {
+  events?.close();
+  if (!window.EventSource || location.hostname.endsWith('.trycloudflare.com')) return;
+  events = new EventSource(api+'/api/events',{withCredentials:true});
+  for (const type of ['update','chat.preview','chat.failed','booking.confirmed','request.created']) {
+   events.addEventListener(type,event=>{
+    try { displayEvent(type,JSON.parse(event.data)); }
+    catch { TT.sync.pollNow(); }
+   });
+  }
+ }
  function applySession(data){
   current=data;
   const oldScope=localStorage.getItem('tt:remote-scope');

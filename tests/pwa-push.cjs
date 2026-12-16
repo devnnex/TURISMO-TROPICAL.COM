@@ -101,6 +101,11 @@ function subscription(token = 'test') {
   await Promise.all([service.sendBooking(concurrent), service.sendBooking(concurrent)]);
   assert.equal(sent.filter((s) => s.payload.booking.id === 'booking-concurrent').length, 1);
   console.log('PASS Concurrent delivery to one endpoint is coalesced');
+  const lead = {source:'backend', committed:true, request:{id:'request-one',version:1,name:'Private'}};
+  assert.equal((await service.sendRequest(lead)).sent,1);
+  assert.equal(sent.at(-1).payload.type,'request.created');
+  assert(!JSON.stringify(sent.at(-1).payload).includes('Private'));
+  assert.equal((await service.sendRequest(lead)).duplicates,1);
   const expired = createPushService({
     keysPath: keyPath,
     subject: 'mailto:owner@example.com',

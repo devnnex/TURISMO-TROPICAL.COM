@@ -145,6 +145,15 @@
     channel?.postMessage({ type: 'refresh' });
   }
   function noticeFrom(detail) {
+    if (detail?.request && detail.source === 'backend' && detail.committed === true) {
+      const {id, destination, date} = detail.request;
+      if (typeof id !== 'string' || !id || detail.request.version !== 1) return null;
+      return {
+        key: 'request.created:' + id, requestId:id, reference:id, version:1,
+        destination:[destination,date].filter(Boolean).join(' · '),
+        createdAt:new Date().toISOString(), read:false, systemShown:false,
+      };
+    }
     const b = detail?.booking;
     if (
       detail?.source !== 'backend' ||
@@ -174,16 +183,18 @@
     const inserted = await remember(notice);
     await readInbox();
     if (!inserted) return { accepted: true, duplicate: true };
+    const title = notice.requestId ? 'Nueva solicitud de viaje' : 'Nueva reserva confirmada';
     const announcement = document.getElementById('notificationLiveAnnouncement');
-    if (announcement) announcement.textContent = `Nueva reserva confirmada, referencia ${notice.reference}.`;
+    if (announcement) announcement.textContent = `${title}, referencia ${notice.reference}.`;
     if (!document.getElementById('adminShell')?.hidden)
-      toast(`Nueva reserva confirmada · ${notice.reference}`, 'success');
+      toast(`${title} · ${notice.reference}`, 'success');
     channel?.postMessage({ type: 'refresh' });
     if (preferences.enabled && readPermission() === 'granted') {
       const sw = await getRegistration();
       sw?.active?.postMessage({
         type: 'TT_SHOW_BOOKING_NOTIFICATION',
-        booking: {
+        request: notice.requestId ? {id:notice.requestId,version:1} : undefined,
+        booking: notice.requestId ? undefined : {
           id: notice.bookingId,
           reference: notice.reference,
           version: notice.version,
@@ -421,7 +432,7 @@
       bar.dataset.state = 'active';
       title = pushRegistered ? 'Notificaciones de la agencia activadas' : 'Permiso de notificaciones activo';
       copy = pushRegistered
-        ? 'Este dispositivo puede recibir avisos de reservas en segundo plano.'
+        ? 'Este dispositivo puede recibir avisos de solicitudes y reservas en segundo plano.'
         : config.gatewayUrl && config.vapidPublicKey
           ? 'Completa el registro de este dispositivo para recibir avisos en segundo plano.'
           : 'Recibirás avisos verificados mientras la agencia esté abierta. La recepción en segundo plano espera la conexión del servicio.';
@@ -434,7 +445,7 @@
       title = preferences.explicit ? 'Notificaciones en pausa' : 'Que no se te escape una nueva reserva';
       copy = preferences.explicit
         ? 'Puedes volver a activarlas cuando quieras. Se conserva el permiso que ya concediste al navegador.'
-        : 'Activa los avisos de este dispositivo para enterarte de las reservas confirmadas.';
+        : 'Activa los avisos de este dispositivo para enterarte de las solicitudes y reservas confirmadas.';
       action = '<button class="primary" id="enableNotifications">Activar notificaciones</button>';
     }
     bar.innerHTML = `${icon('bell')}<div class="notification-permission-copy"><strong>${escape(title)}</strong><p>${escape(lastError || copy)}</p></div><div class="notification-permission-actions">${action}${window.TTPWA?.canInstall ? '<button class="secondary" id="installAgencyApp">Instalar app</button>' : ''}</div>`;
@@ -459,14 +470,18 @@
     TT.modal(
       'Nuevas historias por acompañar.',
       items.length
-        ? `<div class="notification-inbox-list">${items.map((record) => `<article class="notification-inbox-item">${icon('ticket')}<div><h3>Reserva confirmada · ${escape(record.reference)}</h3>${record.destination ? `<p>${escape(record.destination)}</p>` : ''}<time>${escape(new Intl.DateTimeFormat('es-CO', { dateStyle: 'medium', timeStyle: 'short', timeZone: 'America/Bogota' }).format(new Date(record.createdAt)))}</time><button class="text-link" data-booking-notice="${escape(record.bookingId)}">Ver en la agencia ${icon('arrow-right')}</button></div></article>`).join('')}</div><div class="notification-inbox-controls"><a href="#requests" class="text-link" data-close-modal>Ver todas las solicitudes ${icon('arrow-right')}</a><button class="text-link" id="notificationPreferences">Preferencias de avisos</button></div>`
-        : `<div class="notification-empty">${icon('bell')}<strong>Todo listo para una próxima historia.</strong>Las reservas confirmadas por el backend aparecerán aquí.</div><div class="notification-inbox-controls"><a href="#requests" class="text-link" data-close-modal>Ver solicitudes ${icon('arrow-right')}</a><button class="text-link" id="notificationPreferences">Preferencias de avisos</button></div>`,
+        ? `<div class="notification-inbox-list">${items.map((record) => `<article class="notification-inbox-item">${icon('ticket')}<div><h3>${record.requestId?'Solicitud de viaje':'Reserva confirmada'} · ${escape(record.reference)}</h3>${record.destination ? `<p>${escape(record.destination)}</p>` : ''}<time>${escape(new Intl.DateTimeFormat('es-CO', { dateStyle: 'medium', timeStyle: 'short', timeZone: 'America/Bogota' }).format(new Date(record.createdAt)))}</time><button class="text-link" data-booking-notice="${escape(record.bookingId || '')}" data-request-notice="${escape(record.requestId || '')}">Ver en la agencia ${icon('arrow-right')}</button></div></article>`).join('')}</div><div class="notification-inbox-controls"><a href="#requests" class="text-link" data-close-modal>Ver todas las solicitudes ${icon('arrow-right')}</a><button class="text-link" id="notificationPreferences">Preferencias de avisos</button></div>`
+        : `<div class="notification-empty">${icon('bell')}<strong>Todo listo para una próxima historia.</strong>Aquí verás las nuevas solicitudes y reservas confirmadas.</div><div class="notification-inbox-controls"><a href="#requests" class="text-link" data-close-modal>Ver solicitudes ${icon('arrow-right')}</a><button class="text-link" id="notificationPreferences">Preferencias de avisos</button></div>`,
       'NOTIFICACIONES DE LA AGENCIA',
     );
     document.querySelectorAll('[data-booking-notice]').forEach((button) =>
       button.addEventListener('click', () => {
         TT.closeModal();
         location.hash = 'requests';
+        if (button.dataset.requestNotice) {
+          window.dispatchEvent(new CustomEvent('tt:open-request',{detail:{id:button.dataset.requestNotice}}));
+          return;
+        }
         window.dispatchEvent(
           new CustomEvent('tt:open-booking', { detail: { booking_id: button.dataset.bookingNotice } }),
         );
@@ -561,6 +576,7 @@
       sessionToken = String(token || '');
     },
   };
+  window.addEventListener('tt:request-created', event => receive(event.detail));
   window.addEventListener('tt:booking-confirmed', (event) => receive(event.detail));
   window.addEventListener('tt:pwa-installable', render);
   window.addEventListener('tt:pwa-installed', render);
@@ -586,6 +602,10 @@
       channel?.postMessage({ type: 'refresh' });
     } else if (event.data?.type === 'TT_OPEN_NOTIFICATION') {
       location.hash = 'requests';
+      if (event.data.request_id) {
+        window.dispatchEvent(new CustomEvent('tt:open-request',{detail:{id:event.data.request_id}}));
+        return;
+      }
       window.dispatchEvent(
         new CustomEvent('tt:open-booking', { detail: { booking_id: event.data.booking_id } }),
       );

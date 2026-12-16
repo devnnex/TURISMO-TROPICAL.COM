@@ -24,6 +24,15 @@ const {createRuntime}=require('./apps-script-mock.cjs');const {createGateway}=re
   assert.equal(runtime.records('customers').length,0);await say('Me interesa','aceptes su resumen');assert.equal(runtime.records('bookings').filter(b=>b.status==='confirmed').length,0);
   await say('Acepto las condiciones y confirmo la reserva','se realizó con éxito');assert.equal(runtime.records('bookings').filter(b=>b.status==='confirmed').length,1);
   await admin.waitForFunction(()=>TT.read().bookings?.some(b=>b.status==='confirmed'));await page.waitForFunction(()=>document.querySelector('.booking-success-card')||document.querySelector('[role="status"]')?.textContent.includes('reserva'));
+  await admin.locator('#notificationsButton').click();
+  await admin.locator('[data-request-notice]:not([data-request-notice=""])').waitFor();
+  assert.equal(await admin.locator('[data-request-notice]:not([data-request-notice=""])').count(),1);
+  await admin.locator('[data-request-notice]:not([data-request-notice=""])').click();
+  assert.equal(await admin.locator('#modalBody .payment-badge').textContent(),'Pendiente');
+  await admin.locator('[data-close-modal]').first().click();
+  await admin.locator('a[href="#customers"]').first().click();
+  await admin.locator('.trip-summary .payment-badge').waitFor();
+  assert((await admin.locator('.trip-summary').first().textContent()).includes('Cartagena'));
   const cid=await page.evaluate(()=>TurismoTropicalChat.getContext().conversation_id);const outsider=await browser.newContext();await outsider.request.get(base+'/api/session');const stolen=await outsider.request.post(base+'/api/gateway',{data:{protocol:'tt-gateway-v1',action:'sync.push',request_id:'stolen-conversation-001',payload:{intent:{type:'chat.reply.request',conversation_id:cid,section:'national'}}}});assert.equal(stolen.status(),403);await outsider.close();
   assert.equal(runtime.records('customers').length,1);assert.deepEqual(errors,[]);console.log('PASS Browser chat → actual backend mock → accepted booking → owner live update → success UI; other client isolated');
   await client.close();await owners.close();

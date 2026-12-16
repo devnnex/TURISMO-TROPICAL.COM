@@ -33,17 +33,23 @@
     if(reduced.matches||document.visibilityState!=='visible'||text.length<12)return;
     const words=text.match(/\S+\s*|\s+/g)||[text],visual=document.createElement('span'),sr=document.createElement('span');
     sr.className='chat-sr-only';sr.textContent=text;visual.setAttribute('aria-hidden','true');bubble.replaceChildren(visual,sr);bubble.classList.add('is-revealing');
-    const duration=Math.min(12000,Math.max(350,text.length/165*1000));let start=0;
+    visual.textContent = words[0];
+    const duration = Math.min(10000, Math.max(280, text.length / 190 * 1000));
+    let start = 0, visibleWords = 1;
     const control=document.createElement('button');control.type='button';control.className='chat-show-full';control.textContent='Mostrar respuesta completa';control.onclick=()=>{finish(id,true);scheduleFollow();};bubble.insertAdjacentElement('afterend',control);
     const animation={frame:0,visual,sr,bubble,control,full:text};animations.set(id,animation);
-    const tick=now=>{if(!animations.has(id))return;if(!start)start=now;const fraction=Math.min(1,(now-start)/duration),count=Math.max(1,Math.ceil(fraction*words.length));visual.textContent=words.slice(0,count).join('');scheduleFollow();if(fraction===1){finish(id,true);updateJump();return;}animation.frame=requestAnimationFrame(tick);};
+    const tick=now=>{if(!animations.has(id))return;if(!start)start=now;const fraction=Math.min(1,(now-start)/duration),count=Math.max(1,Math.ceil(fraction*words.length));if (count > visibleWords) {
+      visual.append(words.slice(visibleWords,count).join(''));
+      visibleWords = count;
+      scheduleFollow();
+    }if(fraction===1){finish(id,true);updateJump();return;}animation.frame=requestAnimationFrame(tick);};
     animation.frame=requestAnimationFrame(tick);
   }
   function render({conversation,section,html,submitted=false,real=false}){
     const nextId=conversation?.id||'welcome:'+section,changed=nextId!==conversationId,previousTop=scroller.scrollTop;
     if(changed){if(conversationId)positions.set(conversationId,{top:previousTop,follow});cancelAnimations();nodes.clear();list.replaceChildren();conversationId=nextId;follow=positions.get(nextId)?.follow??true;}
     if(submitted){cancelAnimations();follow=true;jump.hidden=true;}
-    const messages=conversation?.messages||[];
+    const messages=(conversation?.messages||[]).map(message=>message.role==='assistant'&&!message.text?.trim() ? {...message,text:'¿Puedes contarme un poco más sobre el viaje que tienes en mente?'} : message);
     if(!messages.length){cancelAnimations();list.replaceChildren();nodes.clear();move(0);updateJump();return;}
     let marker=list.querySelector('.chat-context-marker');if(!marker){marker=document.createElement('div');marker.className='chat-context-marker';list.prepend(marker);}marker.textContent=(window.TT?.section(section)?.title||section)+' · Tu conversación';
     const keys=new Set();

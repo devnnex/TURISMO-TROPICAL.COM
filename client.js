@@ -5,6 +5,40 @@
   const $=selector=>document.querySelector(selector);
   let active=sections.some(s=>s.id===location.hash.slice(1))?location.hash.slice(1):'inspiration';
   const pending=new Set();
+  const previews = new Map();
+  const notices = new Map();
+  const followUps = new Map();
+  const interactions = new Map();
+  function visibleConversation(conversation) {
+    const preview = previews.get(conversation?.id);
+    if (!preview || conversation.messages.some(m => m.id === preview.id)) return conversation;
+    return {...conversation, messages:[...conversation.messages, preview]};
+  }
+  const replyStatus = document.createElement('div');
+  replyStatus.className = 'reply-status';
+  replyStatus.setAttribute('role','status');
+  $('#typingIndicator').after(replyStatus);
+  function renderProgress(conversation) {
+    const id = conversation?.id;
+    const waiting = pending.has(id) && !previews.has(id);
+    $('#typingIndicator').hidden = !waiting;
+    replyStatus.textContent = notices.get(id) || '';
+    replyStatus.hidden = !replyStatus.textContent;
+  }
+  window.addEventListener('tt:chat-preview', ({detail}) => {
+    const id = detail.conversation_id;
+    if (!pending.has(id) || !detail.message?.text?.trim()) return;
+    const conversation = read().conversations.find(c => c.id === id);
+    const lastUser = conversation?.messages.filter(m => m.role === 'user').at(-1);
+    if (lastUser?.id && lastUser.id !== detail.user_message_id) return;
+    previews.set(id, detail.message);
+    if (currentConversation()?.id === id) renderConversation();
+  });
+  document.addEventListener('click', event => {
+    const action = event.target.closest('[data-action]')?.dataset.action;
+    if (['trip-brief','my-requests','advisor','help'].includes(action)) interactions.set(active,action);
+  }, true);
+  window.addEventListener('tt:voice-ready', () => interactions.set(active,'voice'));
   let draftDetails={};
   let memorySession=TT.id('visitor');
   function ensureSession(){const data=read();if(!data.clientSession){update(d=>{d.clientSession={id:memorySession,threads:{}};});}return read().clientSession||{id:memorySession,threads:{}};}
@@ -18,17 +52,17 @@
     $('#welcomeScreen').innerHTML=`<div class="welcome"><div class="welcome-symbol">${icon(s.icon==='sparkles'?'palm':s.icon)}</div><div class="welcome-kicker">${active==='inspiration'?'HOLA, VIAJERO. SOY TROPI.':'TU VIAJE, SIEMPRE ACOMPAÑADO.'}</div><h2>${esc(s.heading)}</h2><p>${esc(s.copy)}</p>${active==='bookings'?`<button class="secondary" data-action="my-requests">${icon('ticket')} Ver mis solicitudes${own.length?` (${own.length})`:''}</button>`:cards}</div>`;
   }
   function messageHTML(m){const user=m.role==='user';return `<article class="message ${user?'user':'assistant'}">${!user?`<span class="message-avatar">${icon(m.role==='operator'?'headphones':'palm')}</span>`:''}<div class="message-content"><div class="message-bubble">${window.TTChatExperience?.formatText(m.text)??esc(m.text)}</div><div class="message-meta">${user?'Tú':m.role==='operator'?'Equipo Turismo Tropical':'Tropi'}<span>·</span><time>${TT.time(m.at)}</time></div>${m.cta?`<button class="secondary message-cta" data-action="trip-brief">Preparar mi solicitud ${icon('arrow-right')}</button>`:''}</div></article>`;}
-  function renderConversation(options={}){const conv=currentConversation();const has=conv?.messages?.length;$('#welcomeScreen').hidden=!!has;document.body.classList.toggle('has-chat-messages',!!has);const real=!!(window.TT_REMOTE?.enabled||TT.sync?.enabled);if(window.TTChatExperience){TTChatExperience.transport();TTChatExperience.render({conversation:conv,section:active,html:messageHTML,real,submitted:!!options.submitted});}else{$('#messages').innerHTML=has?`<div class="chat-context-marker">${esc(section(active).title)} · Tu conversación</div>`+conv.messages.map(messageHTML).join(''):'';scrollBottom();}if(!has)renderWelcome();$('#typingIndicator').hidden=!conv||!pending.has(conv.id);$('#suggestions').innerHTML=section(active).prompts.map(p=>`<button class="suggestion" data-prompt="${esc(p)}">${icon('sparkles')}${esc(p)}</button>`).join('');$('#sectionPill').textContent=section(active).title;$('#chatInput').placeholder=active==='flights'?'Ej. De Bogotá a Cartagena, dos personas…':active==='bookings'?'Cuéntanos sobre tu reserva…':'¿A dónde te gustaría ir?';const count=myRequests().length;$('#requestCount').textContent=count;$('#requestCount').hidden=!count;}
+  function renderConversation(options={}){const conv=currentConversation();const has=conv?.messages?.length;$('#welcomeScreen').hidden=!!has;document.body.classList.toggle('has-chat-messages',!!has);const real=!!(window.TT_REMOTE?.enabled||TT.sync?.enabled);if(window.TTChatExperience){TTChatExperience.transport();TTChatExperience.render({conversation:visibleConversation(conv),section:active,html:messageHTML,real,submitted:!!options.submitted});}else{$('#messages').innerHTML=has?`<div class="chat-context-marker">${esc(section(active).title)} · Tu conversación</div>`+conv.messages.map(messageHTML).join(''):'';scrollBottom();}if(!has)renderWelcome();renderProgress(conv);$('#suggestions').innerHTML=section(active).prompts.map(p=>`<button class="suggestion" data-prompt="${esc(p)}">${icon('sparkles')}${esc(p)}</button>`).join('');$('#sectionPill').textContent=section(active).title;$('#chatInput').placeholder=active==='flights'?'Ej. De Bogotá a Cartagena, dos personas…':active==='bookings'?'Cuéntanos sobre tu reserva…':'¿A dónde te gustaría ir?';const count=myRequests().length;$('#requestCount').textContent=count;$('#requestCount').hidden=!count;}
   function scrollBottom(){requestAnimationFrame(()=>{$('#chatScroll').scrollTop=currentConversation()?.messages.length?$('#chatScroll').scrollHeight:0;});}
   let previousFocus;
   function sidebar(open){const side=$('#travelSidebar');side.classList.toggle('open',open);$('#sidebarBackdrop').hidden=!open;$('#openSidebar').setAttribute('aria-expanded',String(open));if(open){previousFocus=document.activeElement;side.querySelector('button')?.focus();}else previousFocus?.focus();}
-  function changeSection(next){if(!availableSections().some(s=>s.id===next)){toast('Esta sección no está disponible por ahora.','info');return;}active=next;history.replaceState(null,'',`#${active}`);$('#chatInput').value='';$('#chatInput').style.height='auto';draftDetails={};sidebar(false);renderSections();renderConversation();}
+  function changeSection(next){if(!availableSections().some(s=>s.id===next)){toast('Esta sección no está disponible por ahora.','info');return;}active=next;interactions.set(active,'section');history.replaceState(null,'',`#${active}`);$('#chatInput').value='';$('#chatInput').style.height='auto';draftDetails={};sidebar(false);renderSections();renderConversation();}
   function demoResponse(text,sectionId){const s=section(sectionId);const lower=text.toLowerCase();let intro='';if(/familia|niñ|hij/.test(lower))intro='Un viaje en familia empieza por encontrar un plan cómodo para todos. ';else if(/pareja|román|aniversario/.test(lower))intro='Una escapada para dos suena muy bien. ';else if(/cartagena/.test(lower))intro='Cartagena puede ser el escenario de tu próxima historia: ciudad amurallada, gastronomía y playa. ';else if(/andrés|andres/.test(lower))intro='San Andrés inspira días de mar, descanso y paisajes de siete colores. ';else if(/europa/.test(lower))intro='Podemos empezar a darle forma a esa ruta por Europa. ';else if(/caribe|punta cana/.test(lower))intro='Días de playa y nuevos paisajes en el Caribe: un buen punto de partida. ';else intro='¡Vamos a darle forma a ese viaje! ';
     const details={inspiration:'¿Qué prefieres: playa, naturaleza o ciudad? Cuéntame desde dónde sales, cuántos viajan y tu presupuesto aproximado.',national:'Para preparar tu solicitud por Colombia, cuéntame ciudad de salida, fechas aproximadas y número de viajeros.',international:'Para preparar tu viaje internacional, cuéntame el país que tienes en mente, ciudad de salida, fechas y número de viajeros. Un asesor podrá revisar después requisitos y opciones vigentes.',getaways:'¿Para cuántos días te gustaría escapar? Dime tu ciudad de salida, fechas y cuántas personas van contigo.',flights:'Compárteme origen, destino, fechas, número de pasajeros y si necesitas equipaje. Así podrás preparar una solicitud de vuelo.',bookings:'Puedes consultar tus solicitudes guardadas desde “Mis solicitudes”. Si necesitas ayuda con otra reserva, prepara una solicitud con tu referencia y los cambios que necesitas.'};
     return `${intro}\n\n${details[sectionId]}`;
   }
   let checkingConnection=false;
-  async function send(text){text=String(text).trim().slice(0,3000);if(!text)return;
+  async function send(text, interaction=interactions.get(active)){text=String(text).trim().slice(0,3000);if(!text)return;
     if(window.TT_REMOTE&&['connecting','offline'].includes(TT_REMOTE.state)){
       if(checkingConnection)return;
       const from=active,draft=$('#chatInput').value;
@@ -41,14 +75,61 @@
         return;
       }
     }
-    ensureSession();let conv=currentConversation();if(conv&&pending.has(conv.id)){toast('Espera un momento mientras termina la respuesta.','info');return;}const sid=active;const now=new Date().toISOString();let cid=conv?.id||TT.id('conversation');update(data=>{if(!data.clientSession)data.clientSession={id:memorySession,threads:{}};let c=data.conversations.find(c=>c.id===cid);if(!c){c={id:cid,name:'Viajero web',section:sid,sessionId:data.clientSession.id,status:'Pendiente',messages:[{role:'assistant',text:section(sid).welcome,at:now}],updatedAt:now};data.conversations.push(c);data.clientSession.threads[sid]=cid;}c.messages.push({role:'user',text,at:now});c.updatedAt=now;c.status='Pendiente';});pending.add(cid);$('#chatInput').value='';$('#chatInput').style.height='auto';renderConversation({submitted:true});
-    if(TT.sync?.enabled){TT.sync.requestReply({conversation_id:cid,section:sid});return;}
+    ensureSession();
+    const conv=currentConversation();
+    if (conv && pending.has(conv.id)) {
+      if (!previews.has(conv.id) || followUps.has(conv.id)) {
+        toast('Tropi está terminando el mensaje anterior.','info');
+        return;
+      }
+      followUps.set(conv.id,{text,interaction,section:active});
+      notices.set(conv.id,'Siguiente mensaje en espera: ' + text);
+      $('#chatInput').value='';
+      renderProgress(conv);
+      scrollBottom();
+      return;
+    }
+    $('#chatInput').value='';
+    $('#chatInput').style.height='auto';
+    enqueueTurn(active, conv?.id || TT.id('conversation'), text, interaction);
+  }
+  function enqueueTurn(sid, cid, text, interaction) {
+    const now = new Date().toISOString();
+    update(data => {
+      if (!data.clientSession) data.clientSession={id:memorySession,threads:{}};
+      let conversation = data.conversations.find(c => c.id === cid);
+      if (!conversation) {
+        conversation = {
+          id:cid, name:'Viajero web', section:sid, sessionId:data.clientSession.id,
+          messages:[{id:cid+'.m0',role:'assistant',text:section(sid).welcome,at:now}],
+        };
+        data.conversations.push(conversation);
+        data.clientSession.threads[sid]=cid;
+      }
+      conversation.messages.push({id:TT.id('message'),role:'user',text,at:now});
+      conversation.updatedAt=now;
+      conversation.status='Pendiente';
+    });
+    pending.add(cid);
+    notices.delete(cid);
+    interactions.delete(sid);
+    if (active===sid) renderConversation({submitted:true});
+    if (TT.sync?.enabled) {
+      const queued = TT.sync.requestReply({conversation_id:cid,section:sid,interaction});
+      if (queued === null) {
+        pending.delete(cid);
+        notices.set(cid,'No se pudo enviar. Revisa la sincronización e inténtalo de nuevo.');
+        if (active===sid && !$('#chatInput').value) $('#chatInput').value=text;
+        renderConversation();
+      }
+      return;
+    }
     setTimeout(()=>{update(data=>{const c=data.conversations.find(c=>c.id===cid);if(c){c.messages.push({role:'assistant',text:demoResponse(text,sid),at:new Date().toISOString(),cta:true});c.updatedAt=new Date().toISOString();}});pending.delete(cid);if(active===sid)renderConversation();},850);
   }
   function tripForm(prefill={}){draftDetails={...draftDetails,...prefill};const ownSection=active==='inspiration'?'national':active;modal('Hagamos espacio para ese viaje.',`<p class="modal-copy">Cuéntanos lo esencial para preparar tu solicitud. ${window.TT_REMOTE?.enabled?'Se guardará como solicitud de la agencia; la reserva se confirma en el chat.':'En esta demostración se guardará en este navegador.'}</p><form id="tripForm" class="modal-form"><div class="form-grid"><label class="full">Destino o plan que tienes en mente<input name="destination" required maxlength="120" placeholder="Ej. Cartagena, una escapada en pareja…" value="${esc(draftDetails.destination||'')}"></label><label>Tipo de viaje<select name="section">${sections.filter(s=>s.id!=='inspiration').map(s=>`<option value="${s.id}" ${s.id===(draftDetails.section||ownSection)?'selected':''}>${s.title}</option>`).join('')}</select></label><label>Fecha de salida<input name="date" type="date" min="${TT.today()}" value="${esc(draftDetails.date||'')}"></label><label>¿Cuántas personas?<input name="travelers" type="number" min="1" max="50" value="${esc(draftDetails.travelers||2)}" required></label><label>Ciudad de salida<input name="origin" maxlength="100" placeholder="¿Desde dónde viajas?" value="${esc(draftDetails.origin||'')}"></label><label class="full">Tu nombre<input name="name" autocomplete="name" required maxlength="100" placeholder="¿Cómo te llamas?" value="${esc(draftDetails.name||'')}"></label><label>Correo electrónico<input name="email" type="email" autocomplete="email" required maxlength="150" placeholder="tucorreo@ejemplo.com" value="${esc(draftDetails.email||'')}"></label><label>Teléfono <span class="optional">(opcional)</span><input name="phone" type="tel" autocomplete="tel" maxlength="25" placeholder="Número de contacto" value="${esc(draftDetails.phone||'')}"></label><label class="full">Algo más que debamos saber<textarea name="notes" maxlength="1500" placeholder="Presupuesto, hotel, ocasión especial…">${esc(draftDetails.notes||'')}</textarea></label></div><p class="form-note">${window.TT_REMOTE?.enabled?'La solicitud se enviará a la agencia. No genera un cobro ni confirma una reserva.':'Esta solicitud es de demostración; no genera una reserva, un cobro ni un envío a la agencia.'}</p><div class="modal-actions"><button class="secondary" type="button" data-close-modal>Volver</button><button class="primary" type="submit">Guardar mi solicitud ${icon('arrow-right')}</button></div></form>`,'TU PRÓXIMA AVENTURA');
-    $('#tripForm').addEventListener('submit',e=>{e.preventDefault();const form=e.currentTarget;if(!form.reportValidity())return;const values=Object.fromEntries(new FormData(form));if(!values.name.trim()||!values.destination.trim()){toast('Escribe tu nombre y el destino para continuar.','info');return;}const session=ensureSession();const requestId='TT-'+TT.id('').replace(/-/g,'').slice(0,8).toUpperCase();update(data=>{data.requests.unshift({...values,name:values.name.trim(),destination:values.destination.trim(),travelers:Number(values.travelers),id:requestId,status:'Nueva',sessionId:session.id,createdAt:new Date().toISOString()});const prospects=data.prospects||(data.prospects=[]);const prospect=prospects.find(c=>c.email.toLowerCase()===values.email.toLowerCase());if(!prospect)prospects.push({id:TT.id('prospect'),name:values.name.trim(),email:values.email,phone:values.phone,city:values.origin||'',status:'Nuevo',sessionId:session.id});Object.values(data.clientSession?.threads||{}).forEach(cid=>{const c=data.conversations.find(c=>c.id===cid);if(c)c.name=values.name.trim();});});draftDetails={};renderConversation();modal('Tu idea ya tiene un comienzo.',`<div class="modal-success"><span class="success-symbol">${icon('check')}</span><h3>Solicitud guardada</h3><p>Tu plan para <strong>${esc(values.destination)}</strong> ${window.TT_REMOTE?.enabled?'quedó en tus solicitudes y se sincronizará con la agencia.':'ya está en tus solicitudes de demostración.'}</p><div class="request-reference">${requestId}</div><p>${window.TT_REMOTE?.enabled?'Esto registra una solicitud, no una reserva confirmada. Puedes revisar su estado de sincronización.':'No se ha realizado una reserva ni se ha enviado información a la agencia.'}</p><button class="primary" data-action="my-requests">Ver mis solicitudes ${icon('arrow-right')}</button></div>`);});
+    $('#tripForm').addEventListener('submit',e=>{e.preventDefault();const form=e.currentTarget;if(!form.reportValidity())return;const values=Object.fromEntries(new FormData(form));if(!values.name.trim()||!values.destination.trim()){toast('Escribe tu nombre y el destino para continuar.','info');return;}const session=ensureSession();const requestId='TT-'+TT.id('').replace(/-/g,'').slice(0,8).toUpperCase();update(data=>{data.requests.unshift({...values,name:values.name.trim(),destination:values.destination.trim(),travelers:Number(values.travelers),id:requestId,status:'Nueva',sessionId:session.id,createdAt:new Date().toISOString()});const prospects=data.prospects||(data.prospects=[]);const prospect=prospects.find(c=>c.email.toLowerCase()===values.email.toLowerCase());if(!prospect)prospects.push({id:TT.id('prospect'),name:values.name.trim(),email:values.email,phone:values.phone,city:values.origin||'',status:'Nuevo',sessionId:session.id});Object.values(data.clientSession?.threads||{}).forEach(cid=>{const c=data.conversations.find(c=>c.id===cid);if(c)c.name=values.name.trim();});});interactions.set(active,'submitted');draftDetails={};renderConversation();modal('Tu idea ya tiene un comienzo.',`<div class="modal-success"><span class="success-symbol">${icon('check')}</span><h3>Solicitud guardada</h3><p>Tu plan para <strong>${esc(values.destination)}</strong> ${window.TT_REMOTE?.enabled?'quedó en tus solicitudes y se sincronizará con la agencia.':'ya está en tus solicitudes de demostración.'}</p><div class="request-reference">${requestId}</div><p>${window.TT_REMOTE?.enabled?'Esto registra una solicitud, no una reserva confirmada. Puedes revisar su estado de sincronización.':'No se ha realizado una reserva ni se ha enviado información a la agencia.'}</p><button class="primary" data-action="my-requests">Ver mis solicitudes ${icon('arrow-right')}</button></div>`);});
   }
-  function showRequests(){const requests=myRequests();modal('Tus próximas historias.',requests.length?`<p class="modal-copy">Aquí están tus solicitudes guardadas en este navegador. Puedes revisar sus detalles y su estado de demostración.</p><div class="request-list">${requests.map(r=>`<article class="request-card"><div class="request-card-top"><h3>${esc(r.destination)}</h3>${TT.badge(r.status)}</div><p>${icon('calendar')} ${TT.date(r.date)} · ${r.travelers} viajero${r.travelers===1?'':'s'}</p><p>${esc(r.notes||'Sin notas adicionales.')}</p><small>${esc(r.id)} · ${section(r.section).title}</small></article>`).join('')}</div><p class="request-local-note">Estas solicitudes no representan reservas confirmadas ni pagos. Los estados se administran de forma local en esta demostración.</p>`:`<div class="empty-state">${icon('bag')}<h3>Aún no hay un viaje en tu lista.</h3><p>El primer paso es soñar un destino.<br>El siguiente, contárnoslo.</p><button class="primary" data-action="trip-brief">Preparar mi primer viaje ${icon('arrow-right')}</button></div>`,'TUS SOLICITUDES');}
+  function showRequests(){const requests=myRequests();modal('Tus próximas historias.',requests.length?`<p class="modal-copy">Aquí puedes consultar los datos de cada viaje y el estado de tu solicitud.</p><div class="request-list">${requests.map(r=>`<article class="request-card"><div class="request-card-top"><h3>${esc(r.destination)}</h3>${TT.badge(r.status)}</div><p>${icon('calendar')} ${TT.date(r.date)} · ${r.travelers} viajero${r.travelers===1?'':'s'}</p><p>${esc(r.notes||'Sin notas adicionales.')}</p><small>${esc(r.id)} · ${section(r.section).title}</small></article>`).join('')}</div><p class="request-local-note">La agencia confirma las reservas y verifica los pagos por separado.</p>`:`<div class="empty-state">${icon('bag')}<h3>Aún no hay un viaje en tu lista.</h3><p>El primer paso es soñar un destino.<br>El siguiente, contárnoslo.</p><button class="primary" data-action="trip-brief">Preparar mi primer viaje ${icon('arrow-right')}</button></div>`,'TUS SOLICITUDES');}
   const actions={
     'trip-brief':()=>tripForm(), 'my-requests':showRequests,
     advisor:()=>tripForm({notes:'Me gustaría hablar con un asesor de la agencia.'}),
@@ -60,17 +141,42 @@
   const localPrivacy=actions.privacy,localHow=actions.how;
   actions.privacy=()=>{if(!window.TT_REMOTE?.enabled)return localPrivacy();modal('Tu privacidad, desde el primer paso.','<p class="modal-copy">Los mensajes se envían al asistente de Turismo Tropical y se guardan para atender tu solicitud. Antes de asociar tus datos de contacto a una reserva, Tropi solicita tu autorización.</p><p class="modal-copy">Las consultas al modelo omiten los datos de contacto identificados. No compartas tarjetas, claves bancarias ni documentos innecesarios en el chat. Para revisar o solicitar la eliminación de tus datos, contacta al equipo de la agencia.</p>');};
   actions.how=()=>{if(!window.TT_REMOTE?.enabled)return localHow();modal('De una idea a tu próximo viaje.','<p class="modal-copy">Elige una sección y cuéntale a Tropi tus preferencias, origen, viajeros y presupuesto. Puedes conversar para comparar ideas sin repetir los datos que ya diste.</p><p class="modal-copy">Cuando quieras cotizar, revisaremos salidas publicadas y sus condiciones. Una reserva requiere cupos y tu aceptación del resumen; los pagos y la emisión se gestionan por separado.</p>');};
-  document.addEventListener('click',e=>{const action=e.target.closest('[data-action]')?.dataset.action;if(action&&actions[action])actions[action]();const sec=e.target.closest('[data-section]')?.dataset.section;if(sec)changeSection(sec);const prompt=e.target.closest('[data-prompt]')?.dataset.prompt;if(prompt){if(active==='bookings'&&prompt==='Consultar mis solicitudes')showRequests();else send(prompt);}const did=e.target.closest('[data-destination]')?.dataset.destination;if(did){const d=read().destinations.find(x=>x.id===did);if(d){const target=d.section;if(active!==target)changeSection(target);draftDetails={destination:d.name,section:target};send(`Me gustaría conocer ${d.name}. ¿Me ayudas a planear el viaje?`);}}if(e.target.closest('#clearMyData'))TT.confirm('Eliminar tus datos de prueba','Se eliminarán tus conversaciones y solicitudes de este navegador. Los datos de ejemplo de la agencia se conservarán.',()=>{const sid=read().clientSession?.id;update(d=>{const emails=d.requests.filter(r=>r.sessionId===sid).map(r=>r.email);d.requests=d.requests.filter(r=>!sid||r.sessionId!==sid);d.conversations=d.conversations.filter(c=>!sid||c.sessionId!==sid);d.customers=d.customers.filter(c=>!emails.includes(c.email)||d.requests.some(r=>r.email===c.email));delete d.clientSession;});renderConversation();toast('Tus datos de prueba se eliminaron.');},'Eliminar datos');});
+  document.addEventListener('click',e=>{const action=e.target.closest('[data-action]')?.dataset.action;if(action&&actions[action])actions[action]();const sec=e.target.closest('[data-section]')?.dataset.section;if(sec)changeSection(sec);const prompt=e.target.closest('[data-prompt]')?.dataset.prompt;if(prompt){if(active==='bookings'&&prompt==='Consultar mis solicitudes')showRequests();else send(prompt,'suggestion');}const did=e.target.closest('[data-destination]')?.dataset.destination;if(did){const d=read().destinations.find(x=>x.id===did);if(d){const target=d.section;if(active!==target)changeSection(target);draftDetails={destination:d.name,section:target};send(`Me gustaría conocer ${d.name}. ¿Me ayudas a planear el viaje?`,'destination');}}if(e.target.closest('#clearMyData'))TT.confirm('Eliminar tus datos de prueba','Se eliminarán tus conversaciones y solicitudes de este navegador. Los datos de ejemplo de la agencia se conservarán.',()=>{const sid=read().clientSession?.id;update(d=>{const emails=d.requests.filter(r=>r.sessionId===sid).map(r=>r.email);d.requests=d.requests.filter(r=>!sid||r.sessionId!==sid);d.conversations=d.conversations.filter(c=>!sid||c.sessionId!==sid);d.customers=d.customers.filter(c=>!emails.includes(c.email)||d.requests.some(r=>r.email===c.email));delete d.clientSession;});renderConversation();toast('Tus datos de prueba se eliminaron.');},'Eliminar datos');});
   $('#chatForm').addEventListener('submit',e=>{e.preventDefault();send($('#chatInput').value);});
   $('#chatInput').addEventListener('keydown',e=>{if(e.key==='Enter'&&!e.shiftKey&&!e.isComposing){e.preventDefault();send(e.currentTarget.value);}});
   $('#chatInput').addEventListener('input',e=>{e.currentTarget.style.height='auto';e.currentTarget.style.height=Math.min(e.currentTarget.scrollHeight,110)+'px';});
-  $('#newConversation').addEventListener('click',()=>{const conv=currentConversation();if(!conv?.messages.length){toast('Todo listo para empezar una nueva historia.');$('#chatInput').focus();return;}if(pending.has(conv.id)){toast('Espera a que termine la respuesta antes de empezar otra conversación.','info');return;}TT.confirm('¿Empezamos una nueva historia?',`Abriremos una conversación nueva en «${section(active).title}». La conversación anterior seguirá en el panel de la agencia.`,()=>{update(d=>{if(d.clientSession)delete d.clientSession.threads[active];});draftDetails={};renderConversation();$('#chatInput').focus();},'Nueva conversación');});
+  $('#newConversation').addEventListener('click',()=>{const conv=currentConversation();if(!conv?.messages.length){toast('Todo listo para empezar una nueva historia.');$('#chatInput').focus();return;}if(pending.has(conv.id)){toast('Espera a que termine la respuesta antes de empezar otra conversación.','info');return;}TT.confirm('¿Empezamos una nueva historia?',`Abriremos una conversación nueva en «${section(active).title}». La conversación anterior seguirá en el panel de la agencia.`,()=>{update(d=>{if(d.clientSession)delete d.clientSession.threads[active];});interactions.delete(active);draftDetails={};renderConversation();$('#chatInput').focus();},'Nueva conversación');});
   $('#openSidebar').onclick=()=>sidebar(true);$('#closeSidebar').onclick=()=>sidebar(false);$('#sidebarBackdrop').onclick=()=>sidebar(false);
   document.addEventListener('keydown',e=>{const side=$('#travelSidebar');if(e.key==='Escape'&&side.classList.contains('open'))sidebar(false);if(e.key==='Tab'&&side.classList.contains('open')){const focusable=[...side.querySelectorAll('button,a')];const first=focusable[0],last=focusable.at(-1);if(e.shiftKey&&document.activeElement===first){e.preventDefault();last.focus();}else if(!e.shiftKey&&document.activeElement===last){e.preventDefault();first.focus();}}});
   window.addEventListener('hashchange',()=>{const target=location.hash.slice(1);if(sections.some(s=>s.id===target))changeSection(target);});
   window.addEventListener('tt:external-change',()=>{if(!availableSections().some(s=>s.id===active))active=availableSections()[0]?.id||'inspiration';renderSections();renderConversation();});
-  window.addEventListener('tt:chat-complete',event=>{pending.delete(event.detail.conversation_id);renderConversation();});
-  window.addEventListener('tt:chat-error',event=>{pending.delete(event.detail.conversation_id);renderConversation();});
+  window.addEventListener('tt:chat-complete',({detail})=>{
+    const id = detail.conversation_id;
+    pending.delete(id);
+    notices.delete(id);
+    previews.delete(id);
+    // applyUpdates dispatches this event before the new record is visible.
+    queueMicrotask(() => {
+      const next = followUps.get(id);
+      if (next) {
+        followUps.delete(id);
+        if (currentConversation(next.section)?.id === id) enqueueTurn(next.section,id,next.text,next.interaction);
+      }
+      renderProgress(currentConversation());
+    });
+  });
+  window.addEventListener('tt:chat-error',({detail})=>{
+    const id = detail.conversation_id;
+    if (!pending.has(id)) return;
+    pending.delete(id);
+    previews.delete(id);
+    const next = followUps.get(id);
+    if (next) {
+      followUps.delete(id);
+      notices.set(id,'No se pudo enviar el siguiente mensaje: ' + next.text);
+    } else notices.set(id,detail.message || 'No pudimos terminar la respuesta. Puedes volver a escribirnos.');
+    renderConversation();
+  });
   window.addEventListener('resize',()=>{if(innerWidth>760&&$('#travelSidebar').classList.contains('open'))sidebar(false);});
   // Integration seam: call this when wiring the workflow, with no other section's history.
   window.TurismoTropicalChat={getContext(){const conv=currentConversation();return {source:'turismo-tropical-web',session_id:read().clientSession?.id||null,conversation_id:conv?.id||null,section:active,section_label:section(active).title,messages:(conv?.messages||[]).map(({role,text,at})=>({role,content:text,timestamp:at})),context:read().contexts?.[active]?.instructions||''};}};

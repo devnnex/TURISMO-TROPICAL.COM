@@ -1,6 +1,6 @@
 /* Cache app assets only. Never cache API responses, credentials or private records. */
 'use strict';
-const TT_CACHE = 'turismo-tropical-shell-v6';
+const TT_CACHE = 'turismo-tropical-shell-v7';
 const TT_SCOPE = self.registration.scope;
 const TT_ASSETS = [
   'index.html',
@@ -141,6 +141,15 @@ async function ttPreferenceEnabled() {
   });
 }
 function ttVerifiedBooking(value) {
+    if (value?.request && value.source === 'backend' && value.committed === true) {
+      const {id, destination, date} = value.request;
+      if (typeof id !== 'string' || !id || value.request.version !== 1) return null;
+      return {
+        key: 'request.created:' + id, requestId:id, reference:id, version:1,
+        destination:[destination,date].filter(Boolean).join(' · '),
+        createdAt:new Date().toISOString(), read:false, systemShown:false,
+      };
+    }
   const booking = value?.booking;
   if (
     value?.committed !== true ||
@@ -214,7 +223,8 @@ async function ttDisplayBooking(value) {
     client.postMessage({
       type: 'TT_NOTIFICATION_RECEIVED',
       key: notice.key,
-      booking: {
+      request: notice.requestId ? {id:notice.requestId,version:1} : undefined,
+      booking: notice.requestId ? undefined : {
         id: notice.bookingId,
         reference: notice.reference,
         status: 'confirmed',
@@ -228,14 +238,15 @@ async function ttDisplayBooking(value) {
   if (!(await ttPreferenceEnabled())) return false;
   if (!(await ttClaimDisplay(notice))) return false;
   // Keep names, emails and payment details off the device lock screen.
-  await self.registration.showNotification('Nueva reserva confirmada', {
-    body: `Turismo Tropical · ${notice.reference}. Abre la agencia para ver los detalles.`,
+  await self.registration.showNotification(notice.requestId ? 'Nueva solicitud de viaje' : 'Nueva reserva confirmada', {
+    body: notice.requestId ? 'Abre la agencia para consultar los detalles del viaje.' : `Turismo Tropical · ${notice.reference}. Abre la agencia para ver los detalles.`,
     icon: new URL('assets/icon-192.png', TT_SCOPE).href,
     badge: new URL('assets/icon-192.png', TT_SCOPE).href,
     tag: notice.key,
     renotify: false,
     data: {
-      url: new URL(`admin.html#requests?booking=${encodeURIComponent(notice.bookingId)}`, TT_SCOPE).href,
+      request_id: notice.requestId,
+      url: notice.requestId ? new URL('admin.html#requests',TT_SCOPE).href : new URL(`admin.html#requests?booking=${encodeURIComponent(notice.bookingId)}`, TT_SCOPE).href,
       booking_id: notice.bookingId,
       key: notice.key,
     },
@@ -249,7 +260,7 @@ self.addEventListener('push', (event) => {
   } catch {
     return;
   }
-  if (value?.type !== 'booking.confirmed') return;
+  if (!['booking.confirmed','request.created'].includes(value?.type)) return;
   event.waitUntil(ttDisplayBooking(value).catch(() => {}));
 });
 self.addEventListener('message', (event) => {
@@ -270,6 +281,7 @@ self.addEventListener('notificationclick', (event) => {
         await existing.focus();
         existing.postMessage({
           type: 'TT_OPEN_NOTIFICATION',
+          request_id: event.notification.data?.request_id,
           booking_id: event.notification.data?.booking_id || '',
           key: event.notification.data?.key || '',
         });

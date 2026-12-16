@@ -12,7 +12,7 @@ function createGateway({root,store:providedStore,backendCall,fetchWorkflow=fetch
  const config=()=>{const e={...parseEnv(path.join(root,'.env')),...process.env};return {appsScriptUrl:e.TT_APPS_SCRIPT_URL||'',hmacKey:e.TT_WORKFLOW_HMAC_KEY||'',adminKey:e.TT_ADMIN_HMAC_KEY||'',n8nUrl:e.TT_N8N_AGENT_URL||'http://127.0.0.1:5678/webhook/turismo-tropical-agent-v1',model:e.TT_MODEL||'gpt-4o-mini',fallbackModel:e.TT_MODEL_FALLBACK||'gpt-4o-mini',adminUser:e.TT_ADMIN_USER||'admin',adminPassword:e.TT_ADMIN_PASSWORD||'',sessionSecret:e.TT_SESSION_SECRET||'',publicOrigin:e.TT_PUBLIC_ORIGIN||'http://127.0.0.1:4173',vapidSubject:e.TT_VAPID_SUBJECT||'https://localhost',whatsappVerifyToken:e.TT_WHATSAPP_VERIFY_TOKEN||'',whatsappAppSecret:e.TT_WHATSAPP_APP_SECRET||'',whatsappAccessToken:e.TT_WHATSAPP_ACCESS_TOKEN||'',whatsappPhoneNumberId:e.TT_WHATSAPP_PHONE_NUMBER_ID||'',whatsappGraphVersion:e.TT_WHATSAPP_GRAPH_VERSION||'v27.0'};};
  const voiceFiles=new Map();
  const push=createPushService({keysPath:path.join(root,'.runtime/vapid.json'),subject:config().vapidSubject,store});
- function publish(owner,type,data){for(const stream of streams){if(!store.session(stream.session.id))continue;if(stream.session.id===owner||owner==='__owners__'&&stream.session.role==='admin'){stream.res.write(`event: ${type}\ndata: ${JSON.stringify(data)}\n\n`);}}if(type==='booking.confirmed'&&owner==='__owners__')store.queuePush(data);}
+ function publish(owner,type,data){for(const stream of streams){if(!store.session(stream.session.id))continue;if(stream.session.id===owner||owner==='__owners__'&&stream.session.role==='admin'){stream.res.write(`event: ${type}\ndata: ${JSON.stringify(data)}\n\n`);}}}
  const controller=new Controller({store,config,onEvent:publish,backendCall});
  function cookie(id){const sig=crypto.createHmac('sha256',config().sessionSecret).update(id).digest('base64url');return id+'.'+sig;}
  const fromPages=req=>!!process.env.TT_PAGES_ORIGIN&&req.headers.origin===process.env.TT_PAGES_ORIGIN;
@@ -20,10 +20,20 @@ function createGateway({root,store:providedStore,backendCall,fetchWorkflow=fetch
  function setCookie(res,s,req){if(req&&fromPages(req)){res.setHeader('Set-Cookie',`tt_pages=${cookie(s.id)}; Path=/api; HttpOnly; Secure; SameSite=None; Partitioned; Max-Age=2592000`);return;}res.setHeader('Set-Cookie',`tt_session=${cookie(s.id)}; Path=/; HttpOnly; SameSite=Lax; Max-Age=2592000${config().publicOrigin.startsWith('https:')?'; Secure':''}`);}
  function origin(req){const given=req.headers.origin;if(given&&!fromPages(req)&&given!==config().publicOrigin&&given!==`http://${req.headers.host}`)throw new GatewayError('ORIGIN_DENIED','Origen no autorizado.',false,403);}
  function limit(req,key,max=120){const id=key+':'+((process.env.TT_PAGES_ORIGIN&&req.headers['x-tropi-client-ip'])||req.socket.remoteAddress||''),old=rate.get(id)||{n:0,until:Date.now()+60000};if(old.until<Date.now()){old.n=0;old.until=Date.now()+60000;}old.n++;rate.set(id,old);if(rate.size>2000){for(const [k,v]of rate)if(v.until<Date.now())rate.delete(k);}if(old.n>max)throw new GatewayError('RATE_LIMIT','Espera un momento antes de continuar.',true,429);}
- async function worker(){if(stopped)return;for(const job of store.pendingJobs()){if(runningOwners.has(job.owner)||runningOwners.size>=3)continue;runningOwners.add(job.owner);store.runJob(job.id);(async()=>{try{await runAgentJob({job,store,controller,config,fetchWorkflow,inflight});}catch(error){if(store.job(job.id).status!=='completed'){store.retryJob(job.id,error.code||error.message||'N8N_UNAVAILABLE');if(store.job(job.id).status==='failed'){const detail={conversation_id:job.conversation_id,message:'El asistente necesita que el equipo revise este mensaje. Tu solicitud sigue guardada.'};if(store.emit(job.owner,'chat.failed',detail,'chat.failed:'+job.id))publish(job.owner,'chat.failed',detail);}}}finally{runningOwners.delete(job.owner);}})();}workerTimer=setTimeout(worker,500);workerTimer.unref();}
+ function worker(){clearTimeout(workerTimer);if(stopped)return;for(const job of store.pendingJobs()){if(runningOwners.has(job.owner)||runningOwners.size>=3)continue;runningOwners.add(job.owner);store.runJob(job.id);(async()=>{try{await runAgentJob({job,store,controller,config,fetchWorkflow,inflight});}catch(error){if(store.job(job.id).status!=='completed'){store.retryJob(job.id,error.code||error.message||'N8N_UNAVAILABLE');if(store.job(job.id).status==='failed'){const detail={conversation_id:job.conversation_id,message:'El asistente necesita que el equipo revise este mensaje. Tu solicitud sigue guardada.'};if(store.emit(job.owner,'chat.failed',detail,'chat.failed:'+job.id))publish(job.owner,'chat.failed',detail);}}}finally{runningOwners.delete(job.owner);}})();}workerTimer=setTimeout(worker,500);workerTimer.unref();}
  store.recoverWhatsAppQueues();worker();
- let pushBusy=false;const pushTimer=setInterval(async()=>{if(pushBusy||stopped)return;pushBusy=true;try{for(const item of store.pendingPush()){try{const result=await push.sendBooking(item.data);store.finishPush(item.k,Number(result.failed||0)>0);}catch{store.finishPush(item.k,true);}}}finally{pushBusy=false;}},5000);pushTimer.unref();
+ let pushBusy=false;const pushTimer=setInterval(async()=>{if(pushBusy||stopped)return;pushBusy=true;try{for(const item of store.pendingPush()){try{const result=await (item.data.request ? push.sendRequest(item.data) : push.sendBooking(item.data));store.finishPush(item.k,Number(result.failed||0)>0);}catch{store.finishPush(item.k,true);}}}finally{pushBusy=false;}},1200);pushTimer.unref();
  const epoch=store.get('epoch')||store.set('epoch',crypto.randomUUID());
+ // Poll only while an authenticated operator is using the dashboard.
+ let paymentCheckAt = 0;
+ let paymentRefresh;
+ function refreshPayments() {
+  if (paymentRefresh || Date.now() < paymentCheckAt) return;
+  paymentCheckAt = Date.now() + 60000;
+  paymentRefresh = controller.refreshPayments()
+   .catch(() => { console.warn('Pendiente actualizar los pagos desde el CRM.'); })
+   .finally(() => { paymentRefresh = null; });
+ }
  async function snapshot(s){
   const updates=[];for(const col of ['prospects','requests','customers','conversations','bookings'])for(const r of store.list(s.id,col,s.role==='admin'))updates.push({collection:col,version:r.serverVersion||1,record:r});
   return {updates,cursor:0,cursor_epoch:epoch};
@@ -48,14 +58,22 @@ function createGateway({root,store:providedStore,backendCall,fetchWorkflow=fetch
   }else if(intent.type==='chat.reply.request'){
    const c=controller.assertConversation(s.id,intent.conversation_id);if(!c||c.section!==intent.section)throw new GatewayError('INVALID_CONTEXT','La conversación no corresponde a esta sección.');
    const last=[...(c.messages||[])].reverse().find(m=>m.role==='user');if(!last)throw new GatewayError('INVALID_MESSAGE','Falta el mensaje del viajero.');
-   store.addJob(requestId,s.id,c.id,{section:c.section,user_message_id:last.id,createdAt:new Date().toISOString()});data.job_id=requestId;data.reply_pending=true;
+   const allowedActions = ['destination','suggestion','section','voice','trip-brief','advisor','my-requests','submitted','help'];
+   const interaction = allowedActions.includes(intent.interaction) ? intent.interaction : 'message';
+   store.addJob(requestId,s.id,c.id,{section:c.section,interaction,user_message_id:last.id,createdAt:new Date().toISOString()});
+   data.job_id=requestId;
+   data.reply_pending=true;
+   worker();
   }else if(intent.type==='record.patch'&&intent.collection==='requests'){
-   const r=intent.patch||{},profile={...controller.profile(s.id)};for(const k of ['name','email','phone','city'])if(typeof r[k]==='string'&&r[k])profile[k]=r[k];if(profile.phone&&!/^\+[1-9]\d{7,14}$/.test(profile.phone))profile.phone='';store.set('profile:'+s.id,profile);
+   const fields = ['name','email','phone','city','section','destination','origin','date','notes','travelers'];
+   const r = Object.fromEntries(fields.filter(field => Object.hasOwn(intent.patch || {},field))
+    .map(field => [field,intent.patch[field]]));
+   const profile={...controller.profile(s.id)};for(const k of ['name','email','phone','city'])if(typeof r[k]==='string'&&r[k])profile[k]=r[k];if(profile.phone&&!/^\+[1-9]\d{7,14}$/.test(profile.phone))profile.phone='';store.set('profile:'+s.id,profile);
    const pseudoJob={id:requestId,owner:s.id,body:{section:r.section||'inspiration'}};const prospect=await controller.ensureProspect(pseudoJob,profile);
    const previous=store.record(s.id,'requests',intent.id);const payload={id:intent.id,prospect_id:prospect,session_id:controller.canonicalSession(s.id),section:r.section||previous?.section||'inspiration'};
    const map={destination:'destination',origin:'origin',date:'departure_date',notes:'notes'};for(const [from,to]of Object.entries(map))if(r[from]!==undefined)payload[to]=r[from];if(r.travelers)payload.adults=Number(r.travelers);if(previous)payload.expected_version=previous.serverVersion;
-   if(r.status==='Confirmada')throw new GatewayError('BOOKING_FLOW_REQUIRED','La confirmación requiere el resumen, aceptación y cupos del proceso de reserva.',false,409);
-   const saved=await controller.api('requests.upsert',payload,controller.op(requestId,'request'));data.updates=[controller.record(s.id,'requests',{...(previous||{}),...r,id:intent.id,status:'Nueva'},saved.data.version,requestId)];
+   if(intent.patch?.status==='Confirmada')throw new GatewayError('BOOKING_FLOW_REQUIRED','La confirmación requiere el resumen, aceptación y cupos del proceso de reserva.',false,409);
+   const saved=await controller.api('requests.upsert',payload,controller.op(requestId,'request'));data.updates=[controller.record(s.id,'requests',{...(previous||{}),...r,id:intent.id,createdAt:previous?.createdAt||new Date().toISOString(),status:previous?.status||'Nueva'},saved.data.version,requestId)];
   }else if(intent.type==='record.patch'&&intent.collection==='prospects'&&s.role==='client'){
    data.updates=[]; // Contact is associated by the validated request/chat, never by a client-selected CRM id.
   }else{
@@ -146,7 +164,7 @@ function createGateway({root,store:providedStore,backendCall,fetchWorkflow=fetch
     throw new GatewayError('NOT_FOUND','Ruta no disponible.',false,404);
    }
    if(fromPages(req)){
-    if(!['/api/session','/api/session/check','/api/gateway','/api/voice'].includes(url.pathname))throw new GatewayError('FORBIDDEN','Ruta privada.',false,403);
+    if(!['/api/session','/api/session/check','/api/gateway','/api/voice','/api/events'].includes(url.pathname))throw new GatewayError('FORBIDDEN','Ruta privada.',false,403);
     res.setHeader('Vary','Origin');
     res.setHeader('Access-Control-Allow-Origin',process.env.TT_PAGES_ORIGIN);
     res.setHeader('Access-Control-Allow-Credentials','true');
@@ -188,6 +206,7 @@ function createGateway({root,store:providedStore,backendCall,fetchWorkflow=fetch
      if(typeof p.request_id!=='string'||!/^[a-zA-Z0-9_.:-]{8,120}$/.test(p.request_id))throw new GatewayError('INVALID_ID','Identificador de operación no válido.');
      const key='mutation:'+p.request_id;let task=inflight.get(key);if(!task){task=mutation(s,p.payload||{},p.request_id).finally(()=>inflight.delete(key));inflight.set(key,task);}result=await task;
     }else if(p.action==='sync.pull'){
+     if (s.role === 'admin') refreshPayments();
      if(p.payload?.cursor_epoch&&p.payload.cursor_epoch!==epoch)throw new GatewayError('CURSOR_RESET','Se debe reiniciar la sincronizaci\u00f3n.',false,409);const cursor=Number(p.payload?.cursor||0);if(!Number.isSafeInteger(cursor)||cursor<0)throw new GatewayError('INVALID_CURSOR','Cursor no válido.');const events=store.events(s,cursor);result={events:events.filter(e=>e.type!=='update').map(e=>({type:e.type,detail:e.data})),updates:events.filter(e=>e.type==='update').flatMap(e=>e.data.updates||[]),cursor:events.length?events.at(-1).seq:Math.max(cursor,store.cursor()),cursor_epoch:epoch};
     }else if(p.action==='push.subscribe'){if(s.role!=='admin')throw new GatewayError('FORBIDDEN','Solo los dueños pueden suscribirse a los avisos.',false,403);await push.subscribe({owner_id:s.id,device_id:p.payload?.device_id,subscription:p.payload?.subscription});result={committed:true,subscribed:true};}
     else if(p.action==='push.unsubscribe'){if(s.role!=='admin')throw new GatewayError('FORBIDDEN','Se requiere acceso de la agencia.',false,403);await push.unsubscribe({owner_id:s.id,endpoint:p.payload?.endpoint});result={committed:true,unsubscribed:true};}

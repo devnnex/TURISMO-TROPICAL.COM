@@ -62,3 +62,31 @@
 @media(max-width:900px),(pointer:coarse) {
  body.travel-page input,body.travel-page textarea,body.travel-page select,body.travel-page .composer textarea {font-size:16px!important;}
 }
+
+/* Text scale shared by the welcome view and existing conversations. */
+.travel-page {
+  --tt-chat-body: clamp(16px, 1.3vw, 18px);
+  --tt-chat-label: clamp(13px, 1.1vw, 15px);
+  --tt-chat-detail: clamp(11px, 0.95vw, 13px);
+}
+.travel-page .chat-panel .message-bubble,
+.travel-page .chat-panel .composer textarea,
+.travel-page .welcome > p { font-size: var(--tt-chat-body); line-height: 1.65; }
+.travel-page .chat-panel :is(.suggestion, .typing-row, .section-pill, .chat-show-full),
+.travel-page .travel-sidebar :is(.sidebar-help, .text-link, .top-nav button, .admin-link),
+.travel-page .agent-identity p { font-size: var(--tt-chat-label); }
+.travel-page :is(.message-meta, .chat-context-marker, .destination-caption small, .concierge-note p),
+.travel-page .composer-caption, .travel-page .composer-caption > button,
+.travel-page .travel-section small { font-size: var(--tt-chat-detail); }
+.travel-page .travel-section strong, .travel-page .concierge-note strong { font-size: 15px; }
+.travel-page .suggestions { overflow-x: auto; flex-wrap: nowrap; scrollbar-width: thin; }
+.travel-page .suggestion { flex: none; }
+.travel-page .reply-status { padding: 12px 0; font-size: 15px; color: #72421d; }
+.travel-page .chat-panel .typing-row { padding-block: 12px; }
+@media (max-width: 600px) {
+  .travel-page .composer-caption { flex-wrap: wrap; gap: 4px; }
+  .travel-page .composer-caption > span { display: none; }
+  .travel-page .composer-caption > button { margin: auto; }
+  .travel-page .chat-panel .section-pill { font-size: 12px; }
+  .travel-page .chat-panel .agent-identity p { font-size: 11px; }
+}

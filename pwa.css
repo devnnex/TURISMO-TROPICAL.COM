@@ -239,3 +239,31 @@
 }
 
 @media(max-width:900px),(pointer:coarse){body.admin-page input,body.admin-page textarea,body.admin-page select{font-size:16px!important;}}
+
+/* Keep the same type scale in forms opened from the chat and the dashboard. */
+body:is(.travel-page,.admin-page) .modal :is(p, label, dd, .primary, .secondary),
+.admin-page :is(.admin-sidebar nav a, .admin-breadcrumb, table, td strong,
+  .page-heading p, .panel-heading p, .page-heading-actions button, .conversation-item strong,
+  .conversation-history .message-bubble, .settings-form label, .metric-top, .login-card > p) {
+  font-size: clamp(14px, 1.15vw, 16px);
+  line-height: 1.5;
+}
+.admin-page :is(th, td small, .metric-bottom, .status-badge, .demo-status, .conversation-item p,
+  .data-note, .operator-box small, .sidebar-site-link p, .notification-permission-bar p),
+body:is(.travel-page,.admin-page) .modal :is(dt, .form-note) {
+  font-size: clamp(12px, 1vw, 14px);
+}
+.admin-page .table-scroll { max-width: 100%; overflow-x: auto; }
+.admin-page .trip-summary { display: grid; gap: 4px; justify-items: start; }
+.admin-page .trip-summary + .trip-summary { margin-top: 12px; }
+.admin-page .payment-badge {
+  display: inline-flex;
+  white-space: nowrap;
+  color: #80450d;
+  background: #fff2d6;
+  border-radius: 100px;
+  padding: 4px 10px;
+  font-weight: 700;
+  font-size: 13px;
+}
+.admin-page .payment-badge.is-paid { color: #11623f; background: #ddf7e9; }

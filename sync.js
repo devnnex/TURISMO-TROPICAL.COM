@@ -113,9 +113,10 @@
       const conversation = (TT.read().conversations || []).find(
         (record) => record.id === intent.conversation_id,
       );
-      entry.knownAssistantIds = (conversation?.messages || [])
-        .filter((message) => message.role === 'assistant')
-        .map((message) => message.id);
+      // An optimistic welcome gets the same ID when the first server record arrives.
+      entry.knownAssistantIds = (conversation?.messages || []).flatMap((message,index) =>
+        message.role === 'assistant' ? [message.id || conversation.id + '.m' + index] : [],
+      );
     }
     if (queue.length >= 500) {
       TT.toast('La cola de cambios está llena. Revisa la conexión antes de continuar.', 'info');
@@ -124,7 +125,7 @@
     queue.push(entry);
     persist(entry);
     emit();
-    schedule(100);
+    schedule(0);
     return entry.id;
   }
   function diff(oldRecord, newRecord) {
@@ -394,7 +395,7 @@
     } finally {
       running = false;
       emit();
-      schedule(500);
+      if (queue.length) schedule(0);
     }
   }
   async function drain() {
@@ -452,7 +453,7 @@
       }
     if (broadcast) eventChannel?.postMessage({ type: 'gateway-events', events });
   }
-  async function pollUnlocked() {
+  async function pollUnlocked(manual) {
     if (!enabled() || document.visibilityState !== 'visible' || !navigator.onLine) return;
     const generation = pollGeneration;
     let sharedStarted = 0;
@@ -460,7 +461,7 @@
       sharedStarted = Number(localStorage.getItem(pollLockKey) || 0);
     } catch {}
     const wait = Math.max(pollLastStarted, sharedStarted) + 1000 - Date.now();
-    if (wait > 0 || pollBackoffUntil > Date.now()) {
+    if ((!manual && wait > 0) || pollBackoffUntil > Date.now()) {
       schedulePoll(Math.max(wait, pollBackoffUntil - Date.now()));
       return;
     }
@@ -504,15 +505,15 @@
       checkPendingReplies();
     }
   }
-  function pollNow() {
+  function pollNow(manual = false) {
     clearTimeout(pollTimer);
     if (!enabled()) return Promise.resolve();
     if (pollPromise) return pollPromise;
     const operation = navigator.locks?.request
       ? navigator.locks.request('tt-sync-pull-v1', { ifAvailable: true }, async (lock) => {
-          if (lock) await pollUnlocked();
+          if (lock) await pollUnlocked(manual);
         })
-      : pollUnlocked();
+      : pollUnlocked(manual);
     pollPromise = Promise.resolve(operation).finally(() => {
       pollPromise = null;
       checkPendingReplies();
@@ -608,7 +609,7 @@
       return enabled();
     },
     configure,
-    pollNow,
+    pollNow: () => pollNow(true),
     enqueue,
     requestReply: (context) => enqueue({ type: 'chat.reply.request', ...context }),
     retry,

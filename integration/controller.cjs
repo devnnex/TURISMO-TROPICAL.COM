@@ -2,7 +2,7 @@
 const crypto=require('node:crypto');const fs=require('node:fs');const path=require('node:path');
 const {createCommand,postCommand}=require('./backend-client.cjs');
 const {parseDecision,emptySlots,validateAcceptance,bookingReceipt,approvedKnowledge}=require('../agent/policy.cjs');
-const {proposeDiscovery,mentionsPartySize}=require('./travel-discovery.cjs');
+const {proposeDiscovery,mentionsPartySize,extractDiscovery}=require('./travel-discovery.cjs');
 const {ConversationBuffer}=require('./conversation-buffer.cjs');
 const fold=s=>String(s||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().replace(/\s+/g,' ').trim();
 const hash=s=>crypto.createHash('sha256').update(String(s)).digest('hex');
@@ -216,10 +216,23 @@ class Controller{
     const safe=reply.length>120&&reply.length<=1800&&!/reserva\s+(confirmada|realizada)|pago\s+(aprobado|recibido)|hay cupos|tenemos cupos|garantiza|incluye|por solo|cuesta|precio final|tarifa|tenemos margen|te alcanza|alcanza para|con ese presupuesto puedes|encaja en tu presupuesto|visa|pasaporte|https?:|<|>/i.test(reply)&&((reply.match(/\?/g)||[]).length<=2);
     const norm=fold(reply),memory=guide.memory;
     const firstTurn=!(prepared.context.recent_messages||[]).some(m=>m.role==='assistant');
-    const covers=!firstTurn||(!memory.origin||norm.includes(fold(memory.origin)))&&(!memory.party_total||mentionsPartySize(norm,memory.party_total))&&(!memory.preferences.includes('nature')||/naturaleza|paisaje|montana|aire libre/.test(norm))&&(!memory.budget_minor||norm.replace(/[^\d]/g,'').includes(String(memory.budget_minor/100)));
+    // Preserve useful prose when the answer omits the departure city or group size.
+    // A conflicting itinerary still falls back to the verified guide.
+    const summary = [];
+    const described = extractDiscovery(reply);
+    const conflicting = (memory.origin && described.origin && fold(memory.origin) !== fold(described.origin)) ||
+      (memory.party_total && described.party_total && memory.party_total !== described.party_total);
+    if (firstTurn && memory.origin && !norm.includes(fold(memory.origin))) summary.push('Salida desde ' + memory.origin);
+    if (firstTurn && memory.party_total && !mentionsPartySize(norm,memory.party_total))
+      summary.push(memory.party_total + (memory.party_total === 1 ? ' viajero' : ' viajeros'));
+    const answer = summary.length ? '**' + summary.join(' · ') + '**\n\n' + reply : reply;
+    const covers=!conflicting && (!firstTurn ||
+      ((!memory.preferences.includes('nature') || /naturaleza|paisaje|montana|aire libre|bosque|senderismo/.test(norm)) &&
+       (!memory.budget_minor || norm.replace(/[^\d]/g,'').includes(String(memory.budget_minor/100)))));
     const numbers=s=>(s.match(/\d[\d.,]*/g)||[]).map(n=>n.replace(/[.,]/g,''));const known=new Set(numbers(guide.reply+' '+JSON.stringify(memory)));if(memory.budget_minor)known.add(String(memory.budget_minor/100000000));const grounded=numbers(reply).every(n=>known.has(n));
     const completeQuestions=guide.questions.every(q=>q.field!=='budget_scope'||/por persona/.test(norm)&&/grupo|total|los dos|ambos/.test(norm))&&guide.questions.every(q=>q.field!=='dates'||/fecha|epoca|dias|cuando|mes/.test(norm));
-    return conclude(safe&&covers&&grounded&&completeQuestions?reply:guide.reply,{conversation_mode:safe&&covers&&grounded&&completeQuestions?'model':'guided',rewrite_checks:{safe,covers,grounded,completeQuestions}});
+    const useModel = safe && covers && grounded && completeQuestions && answer.length <= 1800;
+    return conclude(useModel?answer:guide.reply,{conversation_mode:useModel?'model':'guided',rewrite_checks:{safe,covers,grounded,completeQuestions}});
   }
   if(dialog.offer_invalidated)return conclude('El resumen anterior necesita una revisi\u00f3n por el cambio que solicitaste. Un asesor debe preparar nuevas condiciones antes de confirmar.',{handoff:true});
   if(dialog.offer){

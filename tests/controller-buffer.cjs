@@ -20,6 +20,15 @@ const {Store}=require('../integration/store.cjs'),{Controller}=require('../integ
   const {mentionsPartySize}=require('../integration/travel-discovery.cjs');
   assert(mentionsPartySize('Para dos viajeros',2));
   assert(!mentionsPartySize('En 2026 por 12 días',2));
+  const {emptySlots}=require('../agent/policy.cjs');
+  const proposal={schema_version:'tt-agent-v1',section:'inspiration',intent:'search',confidence:0.85,next_step:'ask',slots:emptySlots(),missing_fields:[],acceptance_candidate:'none',
+    reply:'El Eje Cafetero permite combinar naturaleza y caminatas por senderos entre fincas. ¿Los 3.000.000 pesos son por persona o para todo el grupo? ¿Qué fechas tienes en mente?'};
+  const enriched=await c.decide(job,proposal);
+  assert.equal(enriched.conversation_mode,'model');
+  assert.match(enriched.message,/Barrancabermeja · 2 viajeros/);
+  assert(enriched.message.includes(proposal.reply));
+  const conflict=await c.decide(job,{...proposal,reply:'Para tres viajeros. '+proposal.reply});
+  assert.equal(conflict.conversation_mode,'guided');
   const completing=c.complete(job,null);let done=false;completing.then(()=>done=true);await new Promise(r=>setTimeout(r,5));assert(!done,'the final reply still requires its Google receipt');block=false;release();const result=await completing;
   assert(result.ok);assert.equal(rt.records('messages').length,2);assert.equal(calls.filter(r=>r.a==='messages.append').length,1,'user and assistant share one Google append');assert.equal(calls.filter(r=>r.a==='records.get').length,0);assert(result.data.updates[0].version>meta.record.serverVersion);
   console.log('PASS Model preparation overlaps Google initialization; user and assistant persist in one acknowledged batch');

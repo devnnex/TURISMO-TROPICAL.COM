@@ -7,6 +7,13 @@ const json=(res,status,data)=>{res.writeHead(status,{'Content-Type':'application
 async function body(req){let bytes=0,chunks=[];for await(const c of req){bytes+=c.length;if(bytes>250000)throw new GatewayError('PAYLOAD_TOO_LARGE','La petición es demasiado grande.',false,413);chunks.push(c);}try{const value=JSON.parse(Buffer.concat(chunks).toString('utf8'));if(!value||typeof value!=='object'||Array.isArray(value))throw Error();return value;}catch{throw new GatewayError('INVALID_JSON','Se requiere un objeto JSON válido.');}}
 async function rawBody(req,maxBytes=3_000_000){let bytes=0,chunks=[];for await(const c of req){bytes+=c.length;if(bytes>maxBytes)throw new GatewayError('PAYLOAD_TOO_LARGE','Webhook payload too large.',false,413);chunks.push(c);}return Buffer.concat(chunks);}
 const constant=(a,b)=>{const x=crypto.createHash('sha256').update(String(a)).digest(),y=crypto.createHash('sha256').update(String(b)).digest();return crypto.timingSafeEqual(x,y);};
+// A provider may resolve the configured model alias to a dated snapshot.
+function reportedModel(model, {model:primary, fallbackModel}) {
+ if (typeof model !== 'string') return null;
+ const allowed = [primary, fallbackModel].some(name =>
+  name && (model === name || (model.startsWith(name + '-') && /^\d{4}-\d{2}-\d{2}$/.test(model.slice(name.length + 1)))));
+ return allowed ? model : null;
+}
 function createGateway({root,store:providedStore,backendCall,fetchWorkflow=fetch}){
  const store=providedStore||new Store(path.join(root,'.runtime/turismo.sqlite')),streams=new Set(),inflight=new Map(),runningOwners=new Set(),rate=new Map();let stopped=false,workerTimer;
  const config=()=>{const e={...parseEnv(path.join(root,'.env')),...process.env};return {appsScriptUrl:e.TT_APPS_SCRIPT_URL||'',hmacKey:e.TT_WORKFLOW_HMAC_KEY||'',adminKey:e.TT_ADMIN_HMAC_KEY||'',n8nUrl:e.TT_N8N_AGENT_URL||'http://127.0.0.1:5678/webhook/turismo-tropical-agent-v1',model:e.TT_MODEL||'gpt-4o-mini',fallbackModel:e.TT_MODEL_FALLBACK||'gpt-4o-mini',adminUser:e.TT_ADMIN_USER||'admin',adminPassword:e.TT_ADMIN_PASSWORD||'',sessionSecret:e.TT_SESSION_SECRET||'',publicOrigin:e.TT_PUBLIC_ORIGIN||'http://127.0.0.1:4173',vapidSubject:e.TT_VAPID_SUBJECT||'https://localhost',whatsappVerifyToken:e.TT_WHATSAPP_VERIFY_TOKEN||'',whatsappAppSecret:e.TT_WHATSAPP_APP_SECRET||'',whatsappAccessToken:e.TT_WHATSAPP_ACCESS_TOKEN||'',whatsappPhoneNumberId:e.TT_WHATSAPP_PHONE_NUMBER_ID||'',whatsappGraphVersion:e.TT_WHATSAPP_GRAPH_VERSION||'v27.0'};};
@@ -160,7 +167,7 @@ function createGateway({root,store:providedStore,backendCall,fetchWorkflow=fetch
    if(url.pathname.startsWith('/internal/')){
     if(req.method!=='POST')throw new GatewayError('METHOD_NOT_ALLOWED','Usa POST.',false,405);const p=await body(req);const job=store.ticket(p.ticket);if(!job||Date.now()-Date.parse(job.body.createdAt)>15*60000)throw new GatewayError('UNAUTHORIZED','Ticket no válido o vencido.',false,401);
     if(url.pathname==='/internal/agent/prepare'){if(job.status==='completed')return json(res,200,{ok:true,requires_model:false,section:job.body.section});return json(res,200,await controller.prepare(job));}
-    if(url.pathname==='/internal/agent/complete'){if(job.status==='completed')return json(res,200,job.result);store.set('inference:'+job.id,{model:[config().model,config().fallbackModel].includes(p.model)?p.model:null,valid:!!p.planner,at:new Date().toISOString()});let task=inflight.get(job.id);if(!task){task=controller.complete(job,p.planner||null).finally(()=>inflight.delete(job.id));inflight.set(job.id,task);}return json(res,200,await task);}
+    if(url.pathname==='/internal/agent/complete'){if(job.status==='completed')return json(res,200,job.result);let task=inflight.get(job.id);if(!task){store.set('inference:'+job.id,{model:reportedModel(p.model,config()),valid:!!p.planner,at:new Date().toISOString()});task=controller.complete(job,p.planner||null).finally(()=>inflight.delete(job.id));inflight.set(job.id,task);}return json(res,200,await task);}
     throw new GatewayError('NOT_FOUND','Ruta no disponible.',false,404);
    }
    if(fromPages(req)){
@@ -222,4 +229,4 @@ function createGateway({root,store:providedStore,backendCall,fetchWorkflow=fetch
  const whatsappTimer=setInterval(()=>{routeWhatsAppInbox().catch(()=>{});materializeWhatsAppReplies().catch(()=>{});sendWhatsAppReplies().catch(()=>{});},1500);whatsappTimer.unref();
  return {handle,store,controller,config,push,close(){stopped=true;clearTimeout(workerTimer);clearInterval(pushTimer);clearInterval(whatsappTimer);for(const s of streams)s.res.end();if(!providedStore)store.close();}};
 }
-module.exports={createGateway,parseEnv};
+module.exports={createGateway,parseEnv,reportedModel};

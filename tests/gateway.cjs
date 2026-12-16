@@ -1,8 +1,11 @@
 /* Isolated HTTP/browser integration. Runs actual Apps Script in memory; no real bookings or pushes. */
 'use strict';
 const fs=require('node:fs'),os=require('node:os'),path=require('node:path'),assert=require('node:assert/strict');
-const {createRuntime}=require('./apps-script-mock.cjs');const {createGateway}=require('../integration/gateway.cjs');const {createServer}=require('../server.cjs');
+const {createRuntime}=require('./apps-script-mock.cjs');const {createGateway,reportedModel}=require('../integration/gateway.cjs');const {createServer}=require('../server.cjs');
 (async()=>{
+ const models={model:'gpt-4o-mini'};
+ assert.equal(reportedModel('gpt-4o-mini-2024-07-18',models),'gpt-4o-mini-2024-07-18');
+ assert.equal(reportedModel('gpt-4o-mini-unexpected',models),null);
  const root=fs.mkdtempSync(path.join(os.tmpdir(),'tt-http-')),runtime=createRuntime();runtime.state.clock=Date.now();runtime.call('instalarTurismoTropical');
  fs.writeFileSync(path.join(root,'.env'),'TT_SESSION_SECRET=test-session-secret-for-isolated-tests-only\nTT_ADMIN_USER=owner\nTT_ADMIN_PASSWORD=test-owner-password\n');
  let gateway;gateway=createGateway({root,backendCall:(a,p,id,role)=>{runtime.state.clock=Date.now();return runtime.post(a,p,{id,role});},fetchWorkflow:async(url,options)=>{const job=gateway.store.ticket(JSON.parse(options.body).ticket);await gateway.controller.prepare(job);const result=await gateway.controller.complete(job,null);return {ok:true,json:async()=>result};}});

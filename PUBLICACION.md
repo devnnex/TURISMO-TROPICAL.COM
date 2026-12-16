@@ -20,6 +20,6 @@ La instancia admite tres ejecuciones de producción simultáneas; las demás esp
 
 ## Copia y recuperación
 
-tropi-backup.timer genera una copia diaria a las 04:35 UTC en /srv/backups/tropi. Contiene un pg_dump de n8n, una instantánea SQLite del chat, las claves VAPID y la configuración privada. Cada base tiene su propia instantánea. La copia se cifra con age para la clave SSH pública del administrador. Conserva su clave privada de recuperación fuera del VPS. Se retienen unas dos semanas.
+tropi-backup.timer genera una copia diaria a las 04:35 UTC en /srv/apps/tropi-backups. Contiene un pg_dump de n8n, una instantánea SQLite del chat, las claves VAPID y la configuración privada. Cada base tiene su propia instantánea. La copia se cifra con age para la clave SSH pública del administrador. Conserva su clave privada de recuperación fuera del VPS. Se retienen unas dos semanas.
 
 Para recuperar, descifra la copia en una carpeta privada de una máquina de confianza con age -d -i RUTA_CLAVE. En una instancia vacía, restaura los archivos de entorno y el dump con pg_restore en PostgreSQL. Coloca turismo.sqlite y vapid.json en el volumen del gateway con propietario node antes de iniciar los servicios. Verifica el chat y la voz antes de dirigir clientes a la instancia restaurada.

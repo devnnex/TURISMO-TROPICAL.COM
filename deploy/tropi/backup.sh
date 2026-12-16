@@ -2,7 +2,7 @@
 set -euo pipefail
 umask 077
 cd /srv/apps/tropi/deploy/tropi
-dest=/srv/backups/tropi
+dest=/srv/apps/tropi-backups
 install -d -m 0750 -g deploy "$dest"
 work=$(mktemp -d /run/tropi-backup.XXXXXXXX)
 out="$dest/tropi-$(date -u +%Y%m%dT%H%M%SZ).tar.gz.age"

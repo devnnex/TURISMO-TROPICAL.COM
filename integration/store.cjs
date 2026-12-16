@@ -11,6 +11,8 @@ class Store{
  CREATE TABLE IF NOT EXISTS subscriptions(endpoint TEXT PRIMARY KEY,owner TEXT NOT NULL,device_id TEXT NOT NULL,data TEXT NOT NULL);
  CREATE TABLE IF NOT EXISTS pushes(k TEXT PRIMARY KEY,at TEXT NOT NULL);
  CREATE TABLE IF NOT EXISTS push_jobs(k TEXT PRIMARY KEY,data TEXT NOT NULL,attempts INTEGER NOT NULL DEFAULT 0,next_run INTEGER NOT NULL DEFAULT 0,status TEXT NOT NULL DEFAULT 'pending');
+ CREATE TABLE IF NOT EXISTS whatsapp_inbox(event_id TEXT PRIMARY KEY,payload TEXT NOT NULL,status TEXT NOT NULL DEFAULT 'pending',attempts INTEGER NOT NULL DEFAULT 0,next_run INTEGER NOT NULL DEFAULT 0,error TEXT,job_id TEXT,created_at TEXT NOT NULL);
+ CREATE TABLE IF NOT EXISTS whatsapp_outbox(id TEXT PRIMARY KEY,recipient TEXT NOT NULL,phone_number_id TEXT NOT NULL,body TEXT NOT NULL,status TEXT NOT NULL DEFAULT 'pending',attempts INTEGER NOT NULL DEFAULT 0,next_run INTEGER NOT NULL DEFAULT 0,error TEXT,created_at TEXT NOT NULL);
  CREATE TABLE IF NOT EXISTS knowledge(id TEXT PRIMARY KEY,data TEXT NOT NULL);
  `);this.db.prepare("UPDATE jobs SET status='pending' WHERE status='running'").run();}
  get(k,fallback=null){const r=this.db.prepare('SELECT v FROM kv WHERE k=?').get(k);try{return r?JSON.parse(r.v):fallback;}catch{return fallback;}}
@@ -43,6 +45,20 @@ class Store{
  queuePush(detail){const key=detail.booking.id+':'+detail.booking.version;this.db.prepare('INSERT OR IGNORE INTO push_jobs(k,data) VALUES(?,?)').run(key,JSON.stringify(detail));}
  pendingPush(){return this.db.prepare("SELECT * FROM push_jobs WHERE status='pending' AND next_run<=? ORDER BY rowid LIMIT 2").all(Date.now()).map(r=>({...r,data:JSON.parse(r.data)}));}
  finishPush(key,failed){if(!failed)this.db.prepare("UPDATE push_jobs SET status='completed' WHERE k=?").run(key);else this.db.prepare("UPDATE push_jobs SET attempts=attempts+1,next_run=?,status=CASE WHEN attempts>=7 THEN 'failed' ELSE 'pending' END WHERE k=?").run(Date.now()+30000,key);}
+ enqueueWhatsApp(eventId,payload){return this.db.prepare("INSERT OR IGNORE INTO whatsapp_inbox(event_id,payload,created_at) VALUES(?,?,?)").run(eventId,JSON.stringify(payload),new Date().toISOString()).changes>0;}
+ pendingWhatsApp(){return this.db.prepare("SELECT * FROM whatsapp_inbox WHERE status='pending' AND next_run<=? ORDER BY created_at LIMIT 10").all(Date.now()).map(r=>({...r,payload:JSON.parse(r.payload)}));}
+ failedWhatsAppInbounds(){return this.db.prepare("SELECT event_id,payload FROM whatsapp_inbox WHERE status='failed'").all().map(r=>({...r,payload:JSON.parse(r.payload)}));}
+ retryWhatsApp(eventId,error){this.db.prepare("UPDATE whatsapp_inbox SET status=CASE WHEN attempts>=8 THEN 'failed' ELSE 'pending' END,attempts=attempts+1,next_run=?,error=? WHERE event_id=?").run(Date.now()+Math.min(3600000,2000*2**this.db.prepare('SELECT attempts FROM whatsapp_inbox WHERE event_id=?').get(eventId).attempts),String(error).slice(0,160),eventId);}
+ finishWhatsApp(eventId,status='routed',jobId=null){this.db.prepare('UPDATE whatsapp_inbox SET status=?,job_id=?,error=NULL WHERE event_id=?').run(status,jobId,eventId);}
+ queueWhatsAppReply(id,recipient,phoneNumberId,body){this.db.prepare("INSERT OR IGNORE INTO whatsapp_outbox(id,recipient,phone_number_id,body,created_at) VALUES(?,?,?,?,?)").run(id,recipient,phoneNumberId,body,new Date().toISOString());}
+ pendingWhatsAppReplies(){return this.db.prepare("SELECT * FROM whatsapp_outbox WHERE status='pending' AND next_run<=? ORDER BY created_at LIMIT 10").all(Date.now());}
+ completedWhatsAppJobs(){return this.db.prepare("SELECT j.id,j.owner,j.conversation_id,j.body,j.result FROM jobs j WHERE j.status='completed' AND j.body LIKE '%\"channel\":\"whatsapp\"%' AND NOT EXISTS(SELECT 1 FROM whatsapp_outbox w WHERE w.id=j.id)").all().map(r=>({...r,body:JSON.parse(r.body),result:r.result?JSON.parse(r.result):null}));}
+ failedWhatsAppJobs(){return this.db.prepare("SELECT j.id,j.body FROM jobs j WHERE j.status='failed' AND j.body LIKE '%\"channel\":\"whatsapp\"%' AND NOT EXISTS(SELECT 1 FROM whatsapp_outbox w WHERE w.id=j.id)").all().map(r=>({...r,body:JSON.parse(r.body)}));}
+ finishWhatsAppReply(id){this.db.prepare("UPDATE whatsapp_outbox SET status='sent',error=NULL WHERE id=?").run(id);}
+ retryWhatsAppReply(id,error,retryable=true){const row=this.db.prepare('SELECT attempts FROM whatsapp_outbox WHERE id=?').get(id);if(!row)return;this.db.prepare("UPDATE whatsapp_outbox SET status=?,attempts=attempts+1,next_run=?,error=? WHERE id=?").run(retryable&&row.attempts<8?'pending':'failed',Date.now()+Math.min(3600000,2000*2**row.attempts),String(error).slice(0,160),id);}
+ claimWhatsAppInbox(eventId){return this.db.prepare("UPDATE whatsapp_inbox SET status='processing' WHERE event_id=? AND status='pending'").run(eventId).changes===1;}
+ claimWhatsAppReply(id){return this.db.prepare("UPDATE whatsapp_outbox SET status='sending' WHERE id=? AND status='pending'").run(id).changes===1;}
+ recoverWhatsAppQueues(){this.db.prepare("UPDATE whatsapp_inbox SET status='pending' WHERE status='processing'").run();this.db.prepare("UPDATE whatsapp_outbox SET status='pending' WHERE status='sending'").run();}
  close(){this.db.close();}
 }
 module.exports={Store};

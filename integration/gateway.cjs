@@ -5,10 +5,12 @@ const sections=['inspiration','national','international','getaways','flights','b
 const parseEnv=file=>{try{return Object.fromEntries(fs.readFileSync(file,'utf8').split(/\r?\n/).filter(s=>/^\s*[A-Z][A-Z0-9_]*\s*=/.test(s)).map(s=>{const i=s.indexOf('=');return[s.slice(0,i).trim(),s.slice(i+1).trim().replace(/^(['"])(.*)\1$/,'$2')];}));}catch{return {};}};
 const json=(res,status,data)=>{res.writeHead(status,{'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store','X-Content-Type-Options':'nosniff'});res.end(JSON.stringify(data));};
 async function body(req){let bytes=0,chunks=[];for await(const c of req){bytes+=c.length;if(bytes>250000)throw new GatewayError('PAYLOAD_TOO_LARGE','La petición es demasiado grande.',false,413);chunks.push(c);}try{const value=JSON.parse(Buffer.concat(chunks).toString('utf8'));if(!value||typeof value!=='object'||Array.isArray(value))throw Error();return value;}catch{throw new GatewayError('INVALID_JSON','Se requiere un objeto JSON válido.');}}
+async function rawBody(req,maxBytes=3_000_000){let bytes=0,chunks=[];for await(const c of req){bytes+=c.length;if(bytes>maxBytes)throw new GatewayError('PAYLOAD_TOO_LARGE','Webhook payload too large.',false,413);chunks.push(c);}return Buffer.concat(chunks);}
 const constant=(a,b)=>{const x=crypto.createHash('sha256').update(String(a)).digest(),y=crypto.createHash('sha256').update(String(b)).digest();return crypto.timingSafeEqual(x,y);};
 function createGateway({root,store:providedStore,backendCall,fetchWorkflow=fetch}){
  const store=providedStore||new Store(path.join(root,'.runtime/turismo.sqlite')),streams=new Set(),inflight=new Map(),runningOwners=new Set(),rate=new Map();let stopped=false,workerTimer;
- const config=()=>{const e={...parseEnv(path.join(root,'.env')),...process.env};return {appsScriptUrl:e.TT_APPS_SCRIPT_URL||'',hmacKey:e.TT_WORKFLOW_HMAC_KEY||'',adminKey:e.TT_ADMIN_HMAC_KEY||'',n8nUrl:e.TT_N8N_AGENT_URL||'http://127.0.0.1:5678/webhook/turismo-tropical-agent-v1',model:e.TT_MODEL||'google/gemma-4-31b-it:free',fallbackModel:e.TT_MODEL_FALLBACK||'liquid/lfm-3-1.7b:free',adminUser:e.TT_ADMIN_USER||'admin',adminPassword:e.TT_ADMIN_PASSWORD||'',sessionSecret:e.TT_SESSION_SECRET||'',publicOrigin:e.TT_PUBLIC_ORIGIN||'http://127.0.0.1:4173',vapidSubject:e.TT_VAPID_SUBJECT||'https://localhost'};};
+ const config=()=>{const e={...parseEnv(path.join(root,'.env')),...process.env};return {appsScriptUrl:e.TT_APPS_SCRIPT_URL||'',hmacKey:e.TT_WORKFLOW_HMAC_KEY||'',adminKey:e.TT_ADMIN_HMAC_KEY||'',n8nUrl:e.TT_N8N_AGENT_URL||'http://127.0.0.1:5678/webhook/turismo-tropical-agent-v1',model:e.TT_MODEL||'gpt-4o-mini',fallbackModel:e.TT_MODEL_FALLBACK||'gpt-4o-mini',adminUser:e.TT_ADMIN_USER||'admin',adminPassword:e.TT_ADMIN_PASSWORD||'',sessionSecret:e.TT_SESSION_SECRET||'',publicOrigin:e.TT_PUBLIC_ORIGIN||'http://127.0.0.1:4173',vapidSubject:e.TT_VAPID_SUBJECT||'https://localhost',whatsappVerifyToken:e.TT_WHATSAPP_VERIFY_TOKEN||'',whatsappAppSecret:e.TT_WHATSAPP_APP_SECRET||'',whatsappAccessToken:e.TT_WHATSAPP_ACCESS_TOKEN||'',whatsappPhoneNumberId:e.TT_WHATSAPP_PHONE_NUMBER_ID||'',whatsappGraphVersion:e.TT_WHATSAPP_GRAPH_VERSION||'v27.0'};};
+ const voiceFiles=new Map();
  const push=createPushService({keysPath:path.join(root,'.runtime/vapid.json'),subject:config().vapidSubject,store});
  function publish(owner,type,data){for(const stream of streams){if(!store.session(stream.session.id))continue;if(stream.session.id===owner||owner==='__owners__'&&stream.session.role==='admin'){stream.res.write(`event: ${type}\ndata: ${JSON.stringify(data)}\n\n`);}}if(type==='booking.confirmed'&&owner==='__owners__')store.queuePush(data);}
  const controller=new Controller({store,config,onEvent:publish,backendCall});
@@ -18,7 +20,7 @@ function createGateway({root,store:providedStore,backendCall,fetchWorkflow=fetch
  function origin(req){const given=req.headers.origin;if(given&&given!==config().publicOrigin&&given!==`http://${req.headers.host}`)throw new GatewayError('ORIGIN_DENIED','Origen no autorizado.',false,403);}
  function limit(req,key,max=120){const id=key+':'+(req.socket.remoteAddress||''),old=rate.get(id)||{n:0,until:Date.now()+60000};if(old.until<Date.now()){old.n=0;old.until=Date.now()+60000;}old.n++;rate.set(id,old);if(rate.size>2000){for(const [k,v]of rate)if(v.until<Date.now())rate.delete(k);}if(old.n>max)throw new GatewayError('RATE_LIMIT','Espera un momento antes de continuar.',true,429);}
  async function worker(){if(stopped)return;for(const job of store.pendingJobs()){if(runningOwners.has(job.owner)||runningOwners.size>=3)continue;runningOwners.add(job.owner);store.runJob(job.id);(async()=>{try{await runAgentJob({job,store,controller,config,fetchWorkflow,inflight});}catch(error){if(store.job(job.id).status!=='completed'){store.retryJob(job.id,error.code||error.message||'N8N_UNAVAILABLE');if(store.job(job.id).status==='failed'){const detail={conversation_id:job.conversation_id,message:'El asistente necesita que el equipo revise este mensaje. Tu solicitud sigue guardada.'};if(store.emit(job.owner,'chat.failed',detail,'chat.failed:'+job.id))publish(job.owner,'chat.failed',detail);}}}finally{runningOwners.delete(job.owner);}})();}workerTimer=setTimeout(worker,500);workerTimer.unref();}
- worker();
+ store.recoverWhatsAppQueues();worker();
  let pushBusy=false;const pushTimer=setInterval(async()=>{if(pushBusy||stopped)return;pushBusy=true;try{for(const item of store.pendingPush()){try{const result=await push.sendBooking(item.data);store.finishPush(item.k,Number(result.failed||0)>0);}catch{store.finishPush(item.k,true);}}}finally{pushBusy=false;}},5000);pushTimer.unref();
  const epoch=store.get('epoch')||store.set('epoch',crypto.randomUUID());
  async function snapshot(s){
@@ -61,9 +63,81 @@ function createGateway({root,store:providedStore,backendCall,fetchWorkflow=fetch
   }
   store.finishMutation(requestId,data);return data;
  }
+ const waSignatureValid=(raw,header,secret)=>{if(!secret||typeof header!=='string'||!/^sha256=[a-f0-9]{64}$/i.test(header))return false;const expected='sha256='+crypto.createHmac('sha256',secret).update(raw).digest('hex');return constant(header.toLowerCase(),expected);};
+ async function acceptWhatsApp(req,res,url){
+  const cfg=config();
+  if(req.method==='GET'){
+   const mode=url.searchParams.get('hub.mode'),token=url.searchParams.get('hub.verify_token'),challenge=url.searchParams.get('hub.challenge');
+   if(mode!=='subscribe'||!cfg.whatsappVerifyToken||!challenge||!constant(token||'',cfg.whatsappVerifyToken)){res.writeHead(403,{'Cache-Control':'no-store'});res.end('Forbidden');return true;}
+   res.writeHead(200,{'Content-Type':'text/plain; charset=utf-8','Cache-Control':'no-store'});res.end(challenge);return true;
+  }
+  if(req.method!=='POST'){res.writeHead(405,{'Allow':'GET, POST'});res.end('Method not allowed');return true;}
+  if(!cfg.whatsappAppSecret){res.writeHead(503);res.end('Webhook unavailable');return true;}
+  let raw;try{raw=await rawBody(req);}catch{res.writeHead(413);res.end('Payload too large');return true;}
+  if(!waSignatureValid(raw,req.headers['x-hub-signature-256'],cfg.whatsappAppSecret)){res.writeHead(401);res.end('Invalid signature');return true;}
+  let data;try{data=JSON.parse(raw.toString('utf8'));}catch{res.writeHead(400);res.end('Invalid JSON');return true;}
+  let accepted=0;
+  if(data?.object==='whatsapp_business_account')for(const entry of data.entry||[])for(const change of entry.changes||[]){
+   if(change.field!=='messages')continue;const value=change.value||{},phoneNumberId=String(value.metadata?.phone_number_id||'');
+   if(!cfg.whatsappPhoneNumberId||phoneNumberId!==cfg.whatsappPhoneNumberId)continue;
+   const contacts=value.contacts||[];
+   for(const message of value.messages||[]){
+    const sender=String(message.from_user_id||message.from||message.user_id||contacts.find(c=>c.wa_id||c.user_id)?.wa_id||contacts.find(c=>c.user_id)?.user_id||'');
+    const messageId=String(message.id||'');if(!sender||!messageId)continue;
+    const contact=contacts.find(c=>c.wa_id===sender||c.user_id===sender)||contacts[0]||{};
+    const text=message.type==='text'?String(message.text?.body||'').trim():'Recibí tu mensaje. Por ahora puedo atender consultas escritas en texto; ¿me lo envías de esa forma?';
+    if(!text)continue;
+    if(store.enqueueWhatsApp(messageId,{sender,phone_number_id:phoneNumberId||cfg.whatsappPhoneNumberId,text:text.slice(0,6000),name:String(contact.profile?.name||'').slice(0,100),timestamp:String(message.timestamp||'')}))accepted++;
+   }
+  }
+  res.writeHead(200,{'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store'});res.end(JSON.stringify({ok:true,queued:accepted}));return true;
+ }
+ async function routeWhatsAppInbox(){
+  for(const item of store.pendingWhatsApp()){
+   if(!store.claimWhatsAppInbox(item.event_id))continue;
+   try{
+    const p=item.payload,ownerKey='whatsapp-owner:'+crypto.createHash('sha256').update(p.sender).digest('hex');let owner=store.get(ownerKey);
+    if(!owner||!store.db.prepare('SELECT id FROM sessions WHERE id=?').get(owner)){owner=store.createSession('client').id;store.set(ownerKey,owner);}
+    store.db.prepare('UPDATE sessions SET expires=? WHERE id=?').run(Date.now()+30*86400000,owner);
+    const conversationId='wa-conv-'+crypto.createHash('sha256').update(p.sender).digest('hex').slice(0,40),jobId='wa-job-'+crypto.createHash('sha256').update(item.event_id).digest('hex').slice(0,40),messageAt=Number(p.timestamp)>0?new Date(Number(p.timestamp)*1000).toISOString():new Date().toISOString();
+    const profile=controller.profile(owner);if(p.name&&!profile.name)profile.name=p.name;if(/^\d{8,20}$/.test(p.sender)&&!profile.phone)profile.phone='+'+p.sender;profile.channel='whatsapp';store.set('profile:'+owner,profile);
+    await controller.metadata(owner,{id:conversationId,section:'inspiration',sessionId:'whatsapp'},jobId+'-conversation');
+    await controller.append(owner,conversationId,'inspiration',[{external_id:item.event_id,role:'user',content:p.text,sent_at:messageAt}],jobId+'-incoming');
+    store.addJob(jobId,owner,conversationId,{section:'inspiration',user_message_id:item.event_id,createdAt:new Date().toISOString(),channel:'whatsapp',recipient:p.sender,phone_number_id:p.phone_number_id});
+    store.finishWhatsApp(item.event_id,'routed',jobId);
+   }catch(error){store.retryWhatsApp(item.event_id,error.code||error.message||'WHATSAPP_ROUTE_FAILED');}
+  }
+ }
+ async function materializeWhatsAppReplies(){
+  for(const job of store.completedWhatsAppJobs()){
+   const record=(job.result?.data?.updates||[]).find(u=>u.collection==='conversations'&&u.record?.id===job.conversation_id)?.record||store.record(job.owner,'conversations',job.conversation_id);
+   const reply=[...(record?.messages||[])].reverse().find(m=>m.role==='assistant');if(reply?.text&&job.body.recipient&&job.body.phone_number_id)store.queueWhatsAppReply(job.id,job.body.recipient,job.body.phone_number_id,String(reply.text).slice(0,4096));
+  }
+  for(const job of store.failedWhatsAppJobs())if(job.body.recipient&&job.body.phone_number_id)store.queueWhatsAppReply(job.id,job.body.recipient,job.body.phone_number_id,'Tu mensaje quedó guardado, pero el asistente está tardando. El equipo de Turismo Tropical revisará tu solicitud y te responderá pronto.');
+  for(const item of store.failedWhatsAppInbounds())if(item.payload.sender&&item.payload.phone_number_id)store.queueWhatsAppReply('wa-inbound-failed-'+crypto.createHash('sha256').update(item.event_id).digest('hex').slice(0,32),item.payload.sender,item.payload.phone_number_id,'No pude procesar tu mensaje en este momento. Inténtalo nuevamente en unos minutos, por favor.');
+ }
+ async function sendWhatsAppReplies(){
+  const cfg=config();if(!cfg.whatsappAccessToken)return;
+  for(const item of store.pendingWhatsAppReplies()){
+   if(!store.claimWhatsAppReply(item.id))continue;
+   try{
+    const response=await fetch(`https://graph.facebook.com/${cfg.whatsappGraphVersion}/${encodeURIComponent(item.phone_number_id)}/messages`,{method:'POST',headers:{Authorization:`Bearer ${cfg.whatsappAccessToken}`,'Content-Type':'application/json'},body:JSON.stringify({messaging_product:'whatsapp',recipient_type:'individual',to:item.recipient,type:'text',text:{preview_url:false,body:item.body}}),signal:AbortSignal.timeout(15000)});
+    if(response.ok){store.finishWhatsAppReply(item.id);continue;}
+    const retryable=response.status===429||response.status>=500;store.retryWhatsAppReply(item.id,'META_HTTP_'+response.status,retryable);
+   }catch(error){store.retryWhatsAppReply(item.id,error.name==='TimeoutError'?'META_TIMEOUT':'META_NETWORK_ERROR',true);}
+  }
+ }
  async function handle(req,res,url){
+  if(url.pathname==='/webhooks/whatsapp')return acceptWhatsApp(req,res,url);
   if(!url.pathname.startsWith('/api/')&&!url.pathname.startsWith('/internal/'))return false;
   try{
+   if(url.pathname==='/internal/voice/file' && req.method==='POST'){
+    const {ticket}=await body(req),file=voiceFiles.get(ticket);
+    if(!file)throw new GatewayError('UNAUTHORIZED','Audio vencido.',false,401);
+    voiceFiles.delete(ticket);
+    res.writeHead(200,{'Content-Type':file.type,'Content-Disposition':'attachment; filename="voz.'+file.ext+'"','Cache-Control':'no-store'});
+    res.end(file.bytes);return;
+   }
    if(url.pathname.startsWith('/internal/')){
     if(req.method!=='POST')throw new GatewayError('METHOD_NOT_ALLOWED','Usa POST.',false,405);const p=await body(req);const job=store.ticket(p.ticket);if(!job||Date.now()-Date.parse(job.body.createdAt)>15*60000)throw new GatewayError('UNAUTHORIZED','Ticket no válido o vencido.',false,401);
     if(url.pathname==='/internal/agent/prepare'){if(job.status==='completed')return json(res,200,{ok:true,requires_model:false,section:job.body.section});return json(res,200,await controller.prepare(job));}
@@ -78,6 +152,24 @@ function createGateway({root,store:providedStore,backendCall,fetchWorkflow=fetch
    }
    if(url.pathname==='/api/admin/logout'&&req.method==='POST'){const s=session(req);if(s){store.db.prepare('DELETE FROM subscriptions WHERE owner=?').run(s.id);store.deleteSession(s.id);}res.setHeader('Set-Cookie','tt_session=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0');return json(res,200,{ok:true,data:{logged_out:true}});}
    const s=session(req);if(!s)throw new GatewayError('SESSION_REQUIRED','La sesión expiró. Vuelve a abrir el sitio.',false,401);
+   if(url.pathname==='/api/voice' && req.method==='POST'){
+    limit(req,'voice',6);
+    const type=(req.headers['content-type']||'').split(';')[0],ext={'audio/webm':'webm','audio/mp4':'mp4','audio/ogg':'ogg','audio/wav':'wav'}[type];
+    if(!ext)throw new GatewayError('VOICE_FORMAT','Formato de audio incompatible.',false,415);
+    const bytes=await rawBody(req,2_000_000);
+    if(!bytes.length)throw new GatewayError('EMPTY_AUDIO','La grabación está vacía.',false,400);
+    const ticket=crypto.randomUUID();
+    voiceFiles.set(ticket,{bytes,type,ext});
+    try{
+     const voiceUrl=new URL(config().n8nUrl);
+     voiceUrl.pathname=voiceUrl.pathname.replace(/[^/]+$/,'turismo-tropical-voz-v1');
+     const response=await fetchWorkflow(voiceUrl,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({ticket}),signal:AbortSignal.timeout(45000)});
+     const result=response.ok?await response.json():null;
+     if(typeof result?.text!=='string'||!result.text.trim())throw Error();
+     return json(res,200,{ok:true,data:{text:result.text.trim()}});
+    }catch{throw new GatewayError('TRANSCRIPTION_FAILED','No pudimos transcribir el audio. Intenta otra vez.',true,502);}
+    finally{voiceFiles.delete(ticket);}
+   }
    if(url.pathname==='/api/events'&&req.method==='GET'){
     res.writeHead(200,{'Content-Type':'text/event-stream','Cache-Control':'no-cache, no-transform','Connection':'keep-alive','X-Accel-Buffering':'no'});res.write(': connected\n\n');const entry={res,session:s};streams.add(entry);const interval=setInterval(()=>{if(!store.session(s.id)){res.end();return;}res.write(': heartbeat\n\n');},20000);req.on('close',()=>{clearInterval(interval);streams.delete(entry);});return true;
    }
@@ -99,6 +191,7 @@ function createGateway({root,store:providedStore,backendCall,fetchWorkflow=fetch
    throw new GatewayError('NOT_FOUND','Ruta no disponible.',false,404);
   }catch(error){json(res,error.status||error.statusCode||500,{ok:false,error:{code:error.code||'INTERNAL_ERROR',message:error.code?error.message:'No fue posible completar la operación. Tus cambios siguen pendientes.',retryable:error.retryable??true}});}return true;
  }
- return {handle,store,controller,config,push,close(){stopped=true;clearTimeout(workerTimer);clearInterval(pushTimer);for(const s of streams)s.res.end();if(!providedStore)store.close();}};
+ const whatsappTimer=setInterval(()=>{routeWhatsAppInbox().catch(()=>{});materializeWhatsAppReplies().catch(()=>{});sendWhatsAppReplies().catch(()=>{});},1500);whatsappTimer.unref();
+ return {handle,store,controller,config,push,close(){stopped=true;clearTimeout(workerTimer);clearInterval(pushTimer);clearInterval(whatsappTimer);for(const s of streams)s.res.end();if(!providedStore)store.close();}};
 }
 module.exports={createGateway,parseEnv};

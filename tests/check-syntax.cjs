@@ -9,6 +9,7 @@ for (const file of [
   'sync.js',
   'server.cjs',
   'gateway-client.js',
+  'voice.js',
   'chat-experience.js',
   'integration/travel-discovery.cjs',
   'integration/job-runner.cjs',

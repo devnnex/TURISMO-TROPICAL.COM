@@ -1,6 +1,6 @@
 /* Cache app assets only. Never cache API responses, credentials or private records. */
 'use strict';
-const TT_CACHE = 'turismo-tropical-shell-v4';
+const TT_CACHE = 'turismo-tropical-shell-v5';
 const TT_SCOPE = self.registration.scope;
 const TT_ASSETS = [
   'index.html',
@@ -14,6 +14,7 @@ const TT_ASSETS = [
   'admin.js',
   'admin-assistant.js',
   'gateway-client.js',
+  'voice.js',
   'booking-celebration.js',
   'booking-celebration.css',
   'integration-config.js',

@@ -27,7 +27,21 @@
     const details={inspiration:'¿Qué prefieres: playa, naturaleza o ciudad? Cuéntame desde dónde sales, cuántos viajan y tu presupuesto aproximado.',national:'Para preparar tu solicitud por Colombia, cuéntame ciudad de salida, fechas aproximadas y número de viajeros.',international:'Para preparar tu viaje internacional, cuéntame el país que tienes en mente, ciudad de salida, fechas y número de viajeros. Un asesor podrá revisar después requisitos y opciones vigentes.',getaways:'¿Para cuántos días te gustaría escapar? Dime tu ciudad de salida, fechas y cuántas personas van contigo.',flights:'Compárteme origen, destino, fechas, número de pasajeros y si necesitas equipaje. Así podrás preparar una solicitud de vuelo.',bookings:'Puedes consultar tus solicitudes guardadas desde “Mis solicitudes”. Si necesitas ayuda con otra reserva, prepara una solicitud con tu referencia y los cambios que necesitas.'};
     return `${intro}\n\n${details[sectionId]}`;
   }
-  function send(text){text=String(text).trim().slice(0,3000);if(!text)return;if(window.TT_REMOTE&&['connecting','offline'].includes(TT_REMOTE.state)){toast(TT_REMOTE.state==='connecting'?'Estamos conectando con la agencia. Tu mensaje sigue listo para enviar.':'No se pudo conectar con la agencia. Conservamos tu mensaje para que lo env\u00edes al volver la conexi\u00f3n.','info');return;}ensureSession();let conv=currentConversation();if(conv&&pending.has(conv.id)){toast('Espera un momento mientras termina la respuesta.','info');return;}const sid=active;const now=new Date().toISOString();let cid=conv?.id||TT.id('conversation');update(data=>{if(!data.clientSession)data.clientSession={id:memorySession,threads:{}};let c=data.conversations.find(c=>c.id===cid);if(!c){c={id:cid,name:'Viajero web',section:sid,sessionId:data.clientSession.id,status:'Pendiente',messages:[{role:'assistant',text:section(sid).welcome,at:now}],updatedAt:now};data.conversations.push(c);data.clientSession.threads[sid]=cid;}c.messages.push({role:'user',text,at:now});c.updatedAt=now;c.status='Pendiente';});pending.add(cid);$('#chatInput').value='';$('#chatInput').style.height='auto';renderConversation({submitted:true});
+  let checkingConnection=false;
+  async function send(text){text=String(text).trim().slice(0,3000);if(!text)return;
+    if(window.TT_REMOTE&&['connecting','offline'].includes(TT_REMOTE.state)){
+      if(checkingConnection)return;
+      const from=active,draft=$('#chatInput').value;
+      checkingConnection=true;
+      try{await TT_REMOTE.reconnect?.();}finally{checkingConnection=false;}
+      if(active!==from||$('#chatInput').value!==draft)return;
+      if(TT_REMOTE.state!=='connected'){
+        if(location.hostname.endsWith('.github.io'))document.querySelector('.composer-caption>button').click();
+        else toast('Tropi no responde en este momento. Tu mensaje sigue en el cuadro de texto.','info');
+        return;
+      }
+    }
+    ensureSession();let conv=currentConversation();if(conv&&pending.has(conv.id)){toast('Espera un momento mientras termina la respuesta.','info');return;}const sid=active;const now=new Date().toISOString();let cid=conv?.id||TT.id('conversation');update(data=>{if(!data.clientSession)data.clientSession={id:memorySession,threads:{}};let c=data.conversations.find(c=>c.id===cid);if(!c){c={id:cid,name:'Viajero web',section:sid,sessionId:data.clientSession.id,status:'Pendiente',messages:[{role:'assistant',text:section(sid).welcome,at:now}],updatedAt:now};data.conversations.push(c);data.clientSession.threads[sid]=cid;}c.messages.push({role:'user',text,at:now});c.updatedAt=now;c.status='Pendiente';});pending.add(cid);$('#chatInput').value='';$('#chatInput').style.height='auto';renderConversation({submitted:true});
     if(TT.sync?.enabled){TT.sync.requestReply({conversation_id:cid,section:sid});return;}
     setTimeout(()=>{update(data=>{const c=data.conversations.find(c=>c.id===cid);if(c){c.messages.push({role:'assistant',text:demoResponse(text,sid),at:new Date().toISOString(),cta:true});c.updatedAt=new Date().toISOString();}});pending.delete(cid);if(active===sid)renderConversation();},850);
   }

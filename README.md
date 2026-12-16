@@ -35,7 +35,7 @@ Apps Script está desplegado y se comprobó su acceso firmado. El instalador y s
 
 ## Modelos y conocimiento
 
-Modelo primario configurado: `google/gemma-4-31b-it:free`. Secundario: `liquid/lfm-3-1.7b:free`. Se reutiliza la credencial OpenRouter existente en n8n; no hay respaldo de pago. Sus cuotas y disponibilidad dependen del proveedor.
+Modelo primario: `gpt-4o-mini` mediante la API de OpenAI. El workflow usa una sola inferencia por respuesta normal y cae a reglas deterministas si el resultado no pasa validación. Los límites de salida son 600 tokens para asesoría y 900 para clasificación.
 
 `agent/advisor-prompt.md` prepara respuestas exploratorias en lenguaje natural; `agent/classifier-prompt.md` conserva el contrato para operaciones. El asistente recibe memoria incremental y mensajes recientes de su sección. `integration/travel-discovery.cjs` conserva preferencias, origen, viajeros, alcance del presupuesto, fechas y transporte: evita repreguntar lo conocido y progresa hacia una elección. `agent/policy.cjs`, el adaptador y el controlador validan las operaciones.
 
@@ -72,3 +72,7 @@ Consulta [N8N-INTEGRACION.md](N8N-INTEGRACION.md) para configuración y desplieg
 ## Recursos visuales
 
 Imágenes y tipografía locales. Fondo de [Unsplash](https://images.unsplash.com/photo-1507525428034-b723cf961d3e); Cartagena de Natalia FaLon en [Pexels](https://www.pexels.com/photo/a-colorful-building-cartagena-colombia-20375717/); San Andrés de Sônia Motta en [Pexels](https://www.pexels.com/photo/peaceful-beach-view-in-san-andres-colombia-35830884/). DM Sans de [Google Fonts](https://fonts.google.com/specimen/DM+Sans), licencia SIL incluida en `assets/FONT-LICENSE.txt`. Símbolo e iconos SVG propios de la interfaz.
+
+### Mensajes de voz
+
+Abre el chat desde el servidor con `ABRIR-TURISMO.cmd`. Toca el micrófono, concede acceso, graba hasta un minuto y vuelve a tocar para terminar. Revisa la transcripción antes de enviarla. El navegador necesita localhost o HTTPS. El gateway conserva el archivo en memoria solo mientras se transcribe. Ambos nodos de OpenAI del flujo utilizan la credencial de la instancia de n8n.

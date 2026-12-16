@@ -22,32 +22,35 @@
   <script defer src="pwa.js"></script>
   <script defer src="booking-celebration.js"></script>
   <script defer src="gateway-client.js"></script>
+  <script defer src="voice.js"></script>
 </head>
 <body class="travel-page">
   <a class="skip-link" href="#chatInput">Ir a la conversación</a>
   <div class="scenery" aria-hidden="true"></div>
   <div class="site-wrap">
+
+    <main>
+
+      <section class="travel-workspace" aria-label="Planea tu viaje">
+        <button class="sidebar-backdrop" id="sidebarBackdrop" aria-label="Cerrar menú de viajes" hidden></button>
+        <aside class="travel-sidebar" id="travelSidebar" aria-label="Secciones de viaje">
     <header class="site-header">
       <a class="brand brand-light" href="index.html" aria-label="Turismo Tropical, inicio"><img src="assets/brand-mark.svg" alt="" width="48" height="48"><span><strong class="brand-name">turismo <b>tropical</b></strong><small class="brand-tagline">TE ACERCAMOS AL MUNDO</small></span></a>
       <nav class="top-nav" aria-label="Navegación principal"><button data-action="how">Cómo funciona</button><button data-action="my-requests">Mis solicitudes <span class="tiny-count" id="requestCount" hidden>0</span></button><a class="admin-link" href="admin.html"><i data-icon="lock"></i><span>Acceso agencia</span><i data-icon="arrow-up-right"></i></a></nav>
     </header>
-    <main>
-      <section class="intro" aria-labelledby="introTitle"><div><span class="eyebrow light"><span class="little-line"></span> MENOS VUELTAS. MÁS MUNDO.</span><h1 id="introTitle">Tu próxima historia <span>empieza aquí.</span></h1><p>Elige lo que sueñas. Nosotros te ayudamos a hacerlo viaje.</p></div><div class="intro-note"><span class="mini-sun"><i data-icon="sun"></i></span><p>Un destino, mil posibilidades.<br><strong>Y alguien para acompañarte.</strong></p></div></section>
-      <section class="travel-workspace" aria-label="Planea tu viaje">
-        <button class="sidebar-backdrop" id="sidebarBackdrop" aria-label="Cerrar menú de viajes" hidden></button>
-        <aside class="travel-sidebar" id="travelSidebar" aria-label="Secciones de viaje">
           <div class="sidebar-heading"><div><span class="eyebrow">UN MUNDO POR DESCUBRIR</span><h2>¿Qué tienes en mente?</h2></div><button class="icon-button mobile-only" id="closeSidebar" aria-label="Cerrar secciones"><i data-icon="x"></i></button></div>
           <nav class="travel-sections" id="travelSections" aria-label="Elige tu tipo de viaje"></nav>
           <div class="sidebar-bottom"><div class="concierge-note"><span class="concierge-icon"><i data-icon="headphones"></i></span><div><strong>Tu viaje, a tu manera</strong><p>También hay un equipo humano para acompañarte.</p></div><button class="text-link" data-action="advisor">Hablar con un asesor <i data-icon="arrow-up-right"></i></button></div><button class="sidebar-help" data-action="help"><i data-icon="circle-help"></i> ¿Necesitas una mano? <i data-icon="arrow-right"></i></button></div>
+    <footer class="site-footer"><span>© <span class="current-year">2026</span> Turismo Tropical.</span><span class="footer-center"><i data-icon="plane"></i> Te acercamos al mundo</span><button data-action="privacy"><i data-icon="shield-check"></i> Tu privacidad importa</button></footer>
         </aside>
         <div class="chat-panel">
           <header class="chat-header"><button class="icon-button mobile-only" id="openSidebar" aria-label="Abrir secciones" aria-controls="travelSidebar" aria-expanded="false"><i data-icon="menu"></i></button><div class="agent-avatar"><img src="assets/brand-mark.svg" alt="" width="44" height="44"><span></span></div><div class="agent-identity"><h2>Tropi <span>Tu asistente de viajes</span></h2><p><span class="status-dot"></span> Aquí para inspirarte</p></div><div class="chat-header-actions"><span class="section-pill" id="sectionPill">Inspírame</span><button class="icon-button" id="newConversation" aria-label="Empezar una nueva conversación" title="Nueva conversación"><i data-icon="square-pen"></i></button></div></header>
           <div class="chat-scroll" id="chatScroll"><div id="welcomeScreen"></div><div class="messages" id="messages" role="log" aria-live="polite" aria-label="Conversación con Tropi"></div><div class="typing-row" id="typingIndicator" role="status" hidden><span class="typing-dots"><b></b><b></b><b></b></span> Tropi está preparando una respuesta de ejemplo</div></div>
-          <div class="composer-area"><div class="suggestions" id="suggestions"></div><form class="composer" id="chatForm"><button type="button" class="icon-button" data-action="trip-brief" title="Cuéntanos los detalles de tu viaje" aria-label="Añadir detalles del viaje"><i data-icon="plus"></i></button><textarea id="chatInput" name="message" rows="1" maxlength="3000" placeholder="¿A dónde te gustaría ir?" aria-label="Escribe tu mensaje" required></textarea><button class="send-button" type="submit" aria-label="Enviar mensaje"><i data-icon="arrow-up"></i></button></form><div class="composer-caption"><span><i data-icon="sparkles"></i> Grandes viajes empiezan con un hola.</span><button data-action="demo-info">Vista de demostración <i data-icon="info"></i></button></div></div>
+          <div class="composer-area"><div class="suggestions" id="suggestions"></div><form class="composer" id="chatForm"><button type="button" class="icon-button" data-action="trip-brief" title="Cuéntanos los detalles de tu viaje" aria-label="Añadir detalles del viaje"><i data-icon="plus"></i></button><textarea id="chatInput" name="message" rows="1" maxlength="3000" placeholder="¿A dónde te gustaría ir?" aria-label="Escribe tu mensaje" required></textarea><button id="voiceRecord" class="icon-button" type="button" aria-label="Grabar mensaje de voz" title="Grabar mensaje de voz" hidden><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="9" y="2" width="6" height="13" rx="3"/><path d="M5 10v2a7 7 0 0 0 14 0v-2m-7 9v3m-4 0h8"/></svg></button><button class="send-button" type="submit" aria-label="Enviar mensaje"><i data-icon="arrow-up"></i></button></form><div id="voiceStatus" role="status" hidden></div><div class="composer-caption"><span><i data-icon="sparkles"></i> Grandes viajes empiezan con un hola.</span><button data-action="demo-info">Vista de demostración <i data-icon="info"></i></button></div></div>
         </div>
       </section>
     </main>
-    <footer class="site-footer"><span>© <span class="current-year">2026</span> Turismo Tropical.</span><span class="footer-center"><i data-icon="plane"></i> Te acercamos al mundo</span><button data-action="privacy"><i data-icon="shield-check"></i> Tu privacidad importa</button></footer>
+
   </div>
   <dialog class="modal" id="appModal" aria-labelledby="modalTitle"><div class="modal-header"><div><span class="eyebrow" id="modalEyebrow">TURISMO TROPICAL</span><h2 id="modalTitle"></h2></div><button class="icon-button" data-close-modal aria-label="Cerrar ventana"><i data-icon="x"></i></button></div><div id="modalBody"></div></dialog>
   <div class="toast-stack" id="toastStack" role="status" aria-live="polite"></div>

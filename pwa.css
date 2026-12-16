@@ -237,3 +237,5 @@
     font-size: 11px;
   }
 }
+
+@media(max-width:900px),(pointer:coarse){body.admin-page input,body.admin-page textarea,body.admin-page select{font-size:16px!important;}}

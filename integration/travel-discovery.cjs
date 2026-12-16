@@ -510,4 +510,7 @@ function proposeDiscovery({ message, memory = {}, catalog } = {}) {
     can_confirm: false,
   };
 }
-module.exports = { extractDiscovery, proposeDiscovery };
+function mentionsPartySize(text, total) {
+  return fold(text).split(/[^a-z0-9]+/).some(token => tokenNumber(token) === total);
+}
+module.exports = { extractDiscovery, proposeDiscovery, mentionsPartySize };

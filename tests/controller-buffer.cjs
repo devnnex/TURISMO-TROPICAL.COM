@@ -4,12 +4,22 @@ const {Store}=require('../integration/store.cjs'),{Controller}=require('../integ
 (async()=>{
  const dir=fs.mkdtempSync(path.join(os.tmpdir(),'tt-buffer-controller-')),store=new Store(path.join(dir,'test.sqlite')),rt=createRuntime();rt.state.clock=Date.now();rt.call('instalarTurismoTropical');
  let release;const gate=new Promise(r=>release=r),calls=[];let block=true;
- const c=new Controller({store,config:()=>({model:'test',fallbackModel:'test-fallback'}),backendCall:async(a,p,id,role)=>{calls.push({a,p});if(a==='conversations.upsert'&&block)await gate;rt.state.clock=Date.now();return rt.post(a,p,{id,role});}});
+ const events=[];
+ const c=new Controller({store,onEvent:(owner,type,data)=>events.push({owner,type,data}),config:()=>({model:'test',fallbackModel:'test-fallback'}),backendCall:async(a,p,id,role)=>{calls.push({a,p});if(a==='conversations.upsert'&&block)await gate;rt.state.clock=Date.now();return rt.post(a,p,{id,role});}});
  const owner='owner-buffer-test',cid='conversation-buffer-test';
  try{
   const meta=await c.metadata(owner,{id:cid,section:'inspiration'},'metadata-buffer-test');assert.equal(meta.record.serverVersion,1);assert.equal(rt.records('conversations').length,0,'metadata acknowledgment must not wait on Google');
   await c.append(owner,cid,'inspiration',[{external_id:'user-buffer-one',role:'user',content:'naturaleza, desde barrancabermeja, 2 viajamos, presupuesto 3 millones de pesos',sent_at:new Date().toISOString()}],'append-buffer-test');
   const job=store.addJob('job-buffer-test',owner,cid,{section:'inspiration',user_message_id:'user-buffer-one',createdAt:new Date().toISOString()});const prepared=await c.prepare(job);assert(prepared.exploration);assert.equal(rt.records('conversations').length,0,'model context can be prepared while Google initializes');
+  const progress=events.filter(e=>e.type==='chat.progress');
+  assert.equal(progress.length,1);
+  assert.equal(progress[0].owner,owner);
+  assert.equal(progress[0].data.user_message_id,'user-buffer-one');
+  assert.match(progress[0].data.text,/San Gil/);
+  assert.doesNotMatch(progress[0].data.text,/presupuesto|pesos|millones|cupos|precio/i);
+  const {mentionsPartySize}=require('../integration/travel-discovery.cjs');
+  assert(mentionsPartySize('Para dos viajeros',2));
+  assert(!mentionsPartySize('En 2026 por 12 días',2));
   const completing=c.complete(job,null);let done=false;completing.then(()=>done=true);await new Promise(r=>setTimeout(r,5));assert(!done,'the final reply still requires its Google receipt');block=false;release();const result=await completing;
   assert(result.ok);assert.equal(rt.records('messages').length,2);assert.equal(calls.filter(r=>r.a==='messages.append').length,1,'user and assistant share one Google append');assert.equal(calls.filter(r=>r.a==='records.get').length,0);assert(result.data.updates[0].version>meta.record.serverVersion);
   console.log('PASS Model preparation overlaps Google initialization; user and assistant persist in one acknowledged batch');

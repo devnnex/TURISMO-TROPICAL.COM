@@ -8,6 +8,7 @@
  async function request(url,payload){const response=await fetch(api+url,{method:payload?'POST':'GET',credentials,headers:payload?{'Content-Type':'application/json'}:{},body:payload?JSON.stringify(payload):undefined,cache:'no-store',signal:AbortSignal.timeout(12000)});const result=await response.json();if(!response.ok||!result.ok)throw new Error(result.error?.message||'No fue posible conectar con la agencia.');return result.data;}
  function displayEvent(type,detail) {
   if (type === 'update') TT.sync.applyUpdates(detail.updates || []);
+  if (type === 'chat.progress') window.dispatchEvent(new CustomEvent('tt:chat-progress',{detail}));
   if (type === 'chat.preview') window.dispatchEvent(new CustomEvent('tt:chat-preview',{detail}));
   if (type === 'chat.failed') window.dispatchEvent(new CustomEvent('tt:chat-error',{detail}));
   if (!detail?.committed || detail.source !== 'backend') return;
@@ -20,7 +21,7 @@
   events?.close();
   if (!window.EventSource || location.hostname.endsWith('.trycloudflare.com')) return;
   events = new EventSource(api+'/api/events',{withCredentials:true});
-  for (const type of ['update','chat.preview','chat.failed','booking.confirmed','request.created']) {
+  for (const type of ['update','chat.progress','chat.preview','chat.failed','booking.confirmed','request.created']) {
    events.addEventListener(type,event=>{
     try { displayEvent(type,JSON.parse(event.data)); }
     catch { TT.sync.pollNow(); }

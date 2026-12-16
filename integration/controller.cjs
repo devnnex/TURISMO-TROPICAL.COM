@@ -2,7 +2,7 @@
 const crypto=require('node:crypto');const fs=require('node:fs');const path=require('node:path');
 const {createCommand,postCommand}=require('./backend-client.cjs');
 const {parseDecision,emptySlots,validateAcceptance,bookingReceipt,approvedKnowledge}=require('../agent/policy.cjs');
-const {proposeDiscovery}=require('./travel-discovery.cjs');
+const {proposeDiscovery,mentionsPartySize}=require('./travel-discovery.cjs');
 const {ConversationBuffer}=require('./conversation-buffer.cjs');
 const fold=s=>String(s||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().replace(/\s+/g,' ').trim();
 const hash=s=>crypto.createHash('sha256').update(String(s)).digest('hex');
@@ -164,6 +164,15 @@ class Controller{
   const context={interaction:job.body.interaction,section:local.section,message:this.sanitize(last.text,profile),recent_messages:recent,travel_memory:discovery.memory,conversation_guide:exploring?{reply:discovery.reply,questions:discovery.questions,recommendations:discovery.recommendations}:null,known_slots:minimumSlots,contact_received:{name:!!profile.name,email:!!profile.email,phone:!!profile.phone,consent:!!profile.consent_at},state:dialog.booking_id?'registered':dialog.offer?'awaiting_confirmation':dialog.awaiting||'collecting',offers:offers.map(o=>({departure_id:o.departure.id,destination:o.trip.name,origin:o.departure.origin,date:o.departure.departure_date,days:o.trip.days,nights:o.trip.nights,available:o.available,demo:o.demo})),approved_knowledge:approvedKnowledge(approved).slice(0,3)};
   const prompt=fs.readFileSync(path.join(__dirname,exploring?'../agent/advisor-prompt.md':'../agent/classifier-prompt.md'),'utf8');const makeBody=model=>({model,messages:[{role:'system',content:prompt},{role:'user',content:JSON.stringify(exploring?{interaction:context.interaction,message:context.message,recent_messages:recent.slice(-3),travel_memory:context.travel_memory,guide:context.conversation_guide}:context)}],temperature:0.2,max_tokens:exploring?600:900,...(!exploring?{response_format:{type:'json_object'}}:{})});
   const requires_model=!greeting&&!dialog.booking_id&&dialog.awaiting!=='consent'&&dialog.awaiting!=='name'&&!dialog.offer;
+  // Only general geography may appear before inference. Never preview inventory or a transaction.
+  if (requires_model && exploring && discovery.recommendations_presented &&
+      !discovery.memory.selected_region && !/asesor|humano|queja|cancel|pago|pague|reembolso|comprobante|reclamo/.test(text)) {
+   const idea = discovery.recommendations.find(r => fold(r.destination) !== fold(discovery.memory.origin));
+   if (idea) this.onEvent(job.owner, 'chat.progress', {
+    conversation_id:local.id, user_message_id:last.id,
+    text:'Una primera idea es ' + idea.destination + '. ' + idea.reason.charAt(0).toUpperCase() + idea.reason.slice(1) + '.'
+   });
+  }
   const prepared={ok:true,section:local.section,requires_model,body:makeBody(this.config().model),fallback_body:makeBody(this.config().fallbackModel),context,last_message:last,profile,dialog,offers,discovery,exploring};
   this.store.set('prepared:'+job.id,prepared);return {ok:true,section:prepared.section,exploration:exploring,requires_model,body:prepared.body,fallback_body:prepared.fallback_body};
  }
@@ -207,7 +216,7 @@ class Controller{
     const safe=reply.length>120&&reply.length<=1800&&!/reserva\s+(confirmada|realizada)|pago\s+(aprobado|recibido)|hay cupos|tenemos cupos|garantiza|incluye|por solo|cuesta|precio final|tarifa|tenemos margen|te alcanza|alcanza para|con ese presupuesto puedes|encaja en tu presupuesto|visa|pasaporte|https?:|<|>/i.test(reply)&&((reply.match(/\?/g)||[]).length<=2);
     const norm=fold(reply),memory=guide.memory;
     const firstTurn=!(prepared.context.recent_messages||[]).some(m=>m.role==='assistant');
-    const covers=!firstTurn||(!memory.origin||norm.includes(fold(memory.origin)))&&(!memory.party_total||norm.includes(String(memory.party_total)))&&(!memory.preferences.includes('nature')||/naturaleza|paisaje|montana|aire libre/.test(norm))&&(!memory.budget_minor||norm.replace(/[^\d]/g,'').includes(String(memory.budget_minor/100)));
+    const covers=!firstTurn||(!memory.origin||norm.includes(fold(memory.origin)))&&(!memory.party_total||mentionsPartySize(norm,memory.party_total))&&(!memory.preferences.includes('nature')||/naturaleza|paisaje|montana|aire libre/.test(norm))&&(!memory.budget_minor||norm.replace(/[^\d]/g,'').includes(String(memory.budget_minor/100)));
     const numbers=s=>(s.match(/\d[\d.,]*/g)||[]).map(n=>n.replace(/[.,]/g,''));const known=new Set(numbers(guide.reply+' '+JSON.stringify(memory)));if(memory.budget_minor)known.add(String(memory.budget_minor/100000000));const grounded=numbers(reply).every(n=>known.has(n));
     const completeQuestions=guide.questions.every(q=>q.field!=='budget_scope'||/por persona/.test(norm)&&/grupo|total|los dos|ambos/.test(norm))&&guide.questions.every(q=>q.field!=='dates'||/fecha|epoca|dias|cuando|mes/.test(norm));
     return conclude(safe&&covers&&grounded&&completeQuestions?reply:guide.reply,{conversation_mode:safe&&covers&&grounded&&completeQuestions?'model':'guided',rewrite_checks:{safe,covers,grounded,completeQuestions}});

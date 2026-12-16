@@ -83,6 +83,12 @@
 .travel-page .suggestion { flex: none; }
 .travel-page .reply-status { padding: 12px 0; font-size: 15px; color: #72421d; }
 .travel-page .chat-panel .typing-row { padding-block: 12px; }
+.travel-page .typing-row:not([hidden]) + .reply-status {
+  color: #215b50;
+  line-height: 1.5;
+  padding: 0 0 12px;
+  max-width: 55ch;
+}
 @media (max-width: 600px) {
   .travel-page .composer-caption { flex-wrap: wrap; gap: 4px; }
   .travel-page .composer-caption > span { display: none; }

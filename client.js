@@ -25,12 +25,27 @@
     replyStatus.textContent = notices.get(id) || '';
     replyStatus.hidden = !replyStatus.textContent;
   }
-  window.addEventListener('tt:chat-preview', ({detail}) => {
+  function isPendingTurn(detail) {
     const id = detail.conversation_id;
-    if (!pending.has(id) || !detail.message?.text?.trim()) return;
+    if (!pending.has(id) || previews.has(id)) return false;
     const conversation = read().conversations.find(c => c.id === id);
     const lastUser = conversation?.messages.filter(m => m.role === 'user').at(-1);
-    if (lastUser?.id && lastUser.id !== detail.user_message_id) return;
+    return !!lastUser?.id && lastUser.id === detail.user_message_id;
+  }
+  window.addEventListener('tt:chat-progress', ({detail}) => {
+    if (!detail.text?.trim() || !isPendingTurn(detail)) return;
+    notices.set(detail.conversation_id,detail.text);
+    const conversation = currentConversation();
+    if (conversation?.id !== detail.conversation_id) return;
+    const scroll = $('#chatScroll');
+    const nearEnd = scroll.scrollHeight - scroll.scrollTop - scroll.clientHeight < 96;
+    renderProgress(conversation);
+    if (nearEnd) scrollBottom();
+  });
+  window.addEventListener('tt:chat-preview', ({detail}) => {
+    const id = detail.conversation_id;
+    if (!detail.message?.text?.trim() || !isPendingTurn(detail)) return;
+    notices.delete(id);
     previews.set(id, detail.message);
     if (currentConversation()?.id === id) renderConversation();
   });

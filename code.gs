@@ -1067,9 +1067,15 @@ class TTRepository_ {
         413,
         false,
       );
-    return matches.map(function (cell) {
-      const row = cell.getRow();
-      return this.decode(entity, sheet.getRange(row, 1, 1, spec.fields.length).getValues()[0], row);
+    if (!matches.length) return [];
+    const rows = matches.map(function (cell) { return cell.getRow(); });
+    const first = rows[0], width = spec.fields.length;
+    if (rows.every(function (row, i) { return row === first + i; }))
+      return sheet.getRange(first, 1, rows.length, width).getValues().map(function (values, i) {
+        return this.decode(entity, values, first + i);
+      }, this);
+    return rows.map(function (row) {
+      return this.decode(entity, sheet.getRange(row, 1, 1, width).getValues()[0], row);
     }, this);
   }
   page(entity, cursor, limit) {
@@ -2434,10 +2440,10 @@ function ttConfig_(repo, id, fallback) {
     ttFail_('CONFIG_ERROR', 'Valor de configuración no válido: ' + id, 503, false);
   }
 }
-function ttAvailability_(repo, id) {
-  const departure = repo.get('departures', id);
+function ttAvailability_(repo, id, matchedDeparture, matchedTrip) {
+  const departure = matchedDeparture || repo.get('departures', id);
   if (!departure || departure.deleted) ttFail_('NOT_FOUND', 'Salida no encontrada.', 404, false);
-  const trip = repo.get('trips', departure.trip_id),
+  const trip = matchedTrip || repo.get('trips', departure.trip_id),
     policy = trip && repo.get('policies', trip.policy_id);
   if (!trip || trip.deleted || !trip.active || !policy || policy.deleted || !policy.active)
     ttFail_('UNAVAILABLE', 'El plan no está disponible.', 409, false);
@@ -2504,30 +2510,35 @@ function ttSearchAvailability_(ctx, p) {
     from = ttDate_(p.from_date, 'from_date', false),
     to = ttDate_(p.to_date, 'to_date', false),
     destination = fold(ttString_(p.destination, 'destination', 0, 150, false)),
-    origin = ttString_(p.origin, 'origin', 0, 150, false).toLowerCase();
+    origin = fold(ttString_(p.origin, 'origin', 0, 150, false));
   if (from && to && to < from) ttFail_('VALIDATION_ERROR', 'Rango de fechas no válido.', 400, false);
   const departures = [];
+  const trips = new Map(ctx.repo.page('trips', 0, 100).map(function (trip) { return [trip.id, trip]; }));
+  const destinations = destination ? new Map(ctx.repo.page('destinations', 0, 100).map(function (item) {
+    return [item.id, item];
+  })) : null;
   TT_COMMERCIAL_DEMOS_.forEach(function (item) {
-    const trip = ctx.repo.get('trips', item[0]);
+    const trip = trips.get(item[0]) || ctx.repo.get('trips', item[0]);
     if (!trip || trip.deleted || !trip.active || (section && trip.section !== section) ||
       (destination && fold(trip.name).indexOf(destination) < 0 &&
-        fold((ctx.repo.get('destinations', trip.destination_id) || {}).name).indexOf(destination) < 0))
+        fold((destinations.get(trip.destination_id) || ctx.repo.get('destinations', trip.destination_id) || {}).name).indexOf(destination) < 0))
       return;
     ctx.repo.find('departures', 'trip_id', trip.id).forEach(function (departure) {
       if (!departure.deleted && (!from || departure.departure_date >= from) &&
         (!to || departure.departure_date <= to) && (!origin || fold(departure.origin).indexOf(origin) >= 0))
-        departures.push(departure);
+        departures.push({departure: departure, trip: trip});
     });
   });
   departures.sort(function (a, b) {
-    return String(a.departure_date).localeCompare(String(b.departure_date)) || String(a.id).localeCompare(String(b.id));
+    return String(a.departure.departure_date).localeCompare(String(b.departure.departure_date)) ||
+      a.departure.id.localeCompare(b.departure.id);
   });
   const batch = departures.slice(cursor, cursor + 100), results = [];
   let scanned = 0;
   for (let i = 0; i < batch.length; i++) {
     scanned++;
     try {
-      const availability = ttAvailability_(ctx.repo, batch[i].id);
+      const match = batch[i], availability = ttAvailability_(ctx.repo, match.departure.id, match.departure, match.trip);
       if (availability.available >= travelers || (p.include_full === true && availability.on_sale)) {
         results.push(availability);
       }

@@ -82,6 +82,15 @@ try {
   assert.equal(rt.state.triggers.length, 1);
   assert.equal(rt.state.properties.TT_HMAC_WORKFLOW, keys.TT_HMAC_WORKFLOW);
   pass('Installation is repeatable without duplicate fixtures, triggers or changed credentials');
+  const alternate = get('trips', 'P002');
+  const changedName = success('catalog.upsert', {
+    entity: 'trips', record: {id: alternate.id, name: 'Cartagena y Santa Marta DEMO'}, expected_version: alternate.version,
+  }, {role: 'admin'});
+  assert.deepEqual(success('availability.search', {destination:'Cartagena'}).results.map(row=>row.departure.id), ['S001','S002']);
+  success('catalog.upsert', {
+    entity:'trips', record:{id:alternate.id, name:alternate.name}, expected_version:changedName.version,
+  }, {role:'admin'});
+  pass('Catalog lookup finds every published departure using editable package names');
   const conflict = createRuntime({ sheets: { TT_CLIENTES: [['Other header'], ['Existing data']] } });
   assert.throws(
     () => conflict.call('instalarTurismoTropical'),

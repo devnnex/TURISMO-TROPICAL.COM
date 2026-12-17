@@ -365,6 +365,14 @@ try {
     { role: 'admin' },
   );
   pass('Referenced client records cannot be silently removed');
+  const removedId='request-withdrawn';
+  const removedRequest=success('requests.upsert',{id:removedId,prospect_id:'lead-two',section:'national',destination:'Cartagena',adults:2});
+  const removedQuote=success('quotes.upsert',{id:'quote-withdrawn',prospect_id:'lead-two',request_id:removedId,departure_id:'S001',items:[{fare_id:'S001-ADULTO',quantity:2}],status:'sent'});
+  fail('records.hide',{entity:'requests',id:removedId},'FORBIDDEN');
+  success('records.hide',{entity:'requests',id:removedId,booking_id:''},{role:'admin'});
+  fail('bookings.create',{quote_id:'quote-withdrawn',expected_quote_version:removedQuote.version},'REQUEST_WITHDRAWN');
+  fail('requests.upsert',{id:removedId,expected_version:removedRequest.version,notes:'Cambio posterior'},'REQUEST_WITHDRAWN');
+  pass('Withdrawn requests cannot be edited or become bookings');
   const follow = success('followups.upsert', {
     id: 'follow-one',
     prospect_id: 'lead-two',

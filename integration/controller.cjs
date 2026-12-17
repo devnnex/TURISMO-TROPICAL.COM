@@ -208,9 +208,24 @@ class Controller{
  }
  async append(owner,id,section,messages,requestId,admin=false){
   const old=this.assertConversation(owner,id);if(!old)throw new GatewayError('CONVERSATION_REQUIRED','Abre primero la conversación.',true,409);if(old.section!==section)throw new GatewayError('CONTEXT_CONFLICT','La sección del mensaje no coincide.');
-  const allowed=messages.filter(m=>m.role==='user'||admin&&m.role==='operator').slice(0,12).map(m=>({external_id:String(m.external_id||'').slice(0,110),role:m.role,content:String(m.content||'').trim().slice(0,6000),sent_at:m.sent_at||now()}));
+  if(!Array.isArray(messages)||messages.length>100)throw new GatewayError('INVALID_MESSAGE','El lote de mensajes no es válido.');
+  const known=new Map((old.messages||[]).map(message=>[message.id,message]));
+  const allowed=[];
+  for(const message of messages.slice(0,12)){
+   if(message?.role!==(admin?'operator':'user')||typeof message.external_id!=='string'||
+      !/^[A-Za-z0-9][A-Za-z0-9_.:@-]{0,109}$/.test(message.external_id)||typeof message.content!=='string'||
+      !message.content.trim()||message.content.length>6000)
+    throw new GatewayError('INVALID_MESSAGE','El mensaje no tiene un formato válido.');
+   const saved=known.get(message.external_id),content=message.content.trim();
+   if(saved){
+    if(saved.role!==message.role||saved.text!==content)
+     throw new GatewayError('MESSAGE_CONFLICT','El identificador ya corresponde a otro mensaje.',false,409);
+    continue;
+   }
+   known.set(message.external_id,{role:message.role,text:content});
+   allowed.push({external_id:message.external_id,role:message.role,content,sent_at:now()});
+  }
   if(!allowed.length)return [];
-  if(allowed.some(m=>!m.external_id||!m.content))throw new GatewayError('INVALID_MESSAGE','El mensaje está vacío o no tiene identificador.');
   if(this.usesBuffer(section)){
    if(!this.store.get('buffer-init:'+id)&&!old.buffered)await this.ensureBuffer(owner,old);
    const map=new Map((old.messages||[]).map(m=>[m.id,m]));for(const m of allowed)map.set(m.external_id,{id:m.external_id,role:m.role,text:m.content,at:m.sent_at});
@@ -226,7 +241,7 @@ class Controller{
  extract(text,profile,dialog,context=null){
   const numbers={uno:1,una:1,dos:2,tres:3,cuatro:4,cinco:5,seis:6,siete:7,ocho:8,nueve:9,diez:10};const s=fold(text).replace(/\b(uno|una|dos|tres|cuatro|cinco|seis|siete|ocho|nueve|diez)\b/g,w=>numbers[w]),slots={...dialog.slots},contact={...profile};
   const current=context||{question:{field:dialog.awaiting}},answer=contextualAnswer(text,current);
-  const parsedContact=contactDetails(text,current,profile),email=parsedContact.details.email,phone=parsedContact.details.phone;
+  const parsedContact=contactDetails(text,current,profile,dialog.contact_review?.items),email=parsedContact.details.email,phone=parsedContact.details.phone;
   Object.assign(contact,parsedContact.details);
   const name=String(text).match(/(?:me llamo|mi nombre es|a nombre de)\s+([\p{L}][\p{L} .'-]{1,80}?)(?=\s+(?:y mi|mi correo|correo|email|telefono|somos|viajamos)|[,;\n]|$)/iu);if(name)contact.name=name[1].trim();
   if(current.question?.field==='name'&&!email&&!phone&&isBareName(text))contact.name=String(text).trim();
@@ -239,6 +254,7 @@ class Controller{
   if(ages.length)slots.children_known=true;
   if(answer?.field==='party'){
    slots.adults=answer.count;
+   if(slots.children_known)slots.party_total=slots.adults+slots.child_ages.length;
    if(answer.children!==undefined){
     slots.children_count=answer.children;
     if(!answer.children)slots.child_ages=[];
@@ -265,7 +281,7 @@ class Controller{
     contact.consent_reference=dialog.conversation_id+'/'+dialog.last_user_id;
    }
   }
-  return {slots,profile:contact,review:parsedContact.review};
+  return {slots,profile:contact,review:parsedContact.review,supplied:parsedContact.details};
  }
  captureTurn(job){
   if(this.store.get('captured:'+job.id))return;
@@ -291,12 +307,12 @@ class Controller{
    }
    for(const key of ['adults','party_total','child_ages','children_count'])if(dialog.slots[key]!=null)memory[key]=dialog.slots[key];
    dialog.discovery=memory;
-   if(!history&&dialog.contact_review&&Object.keys(extracted.profile).length){
-    const supplied=contactDetails(message.text,context,profile).details;
-    dialog.contact_review.items=dialog.contact_review.items.filter(item=>!supplied[item.field]);
-    if(!dialog.contact_review.items.length)dialog.contact_review=null;
+   if(!history&&(dialog.contact_review||extracted.review.length)){
+    const replaced=new Set(extracted.review.map(item=>item.field));
+    const remaining=(dialog.contact_review?.items||[]).filter(item=>!extracted.supplied[item.field]&&!replaced.has(item.field));
+    const items=[...remaining,...extracted.review];
+    dialog.contact_review=items.length?{items,message_id:message.id,rejected:!extracted.review.length&&dialog.contact_review?.rejected}:null;
    }
-   if(!history&&extracted.review?.length)dialog.contact_review={items:extracted.review,message_id:message.id};
    if(!history&&dialog.contact_review&&context.question?.field==='data_review'){
     const accepted=contextualAnswer(message.text,context)?.accepted;
     if(accepted===true&&dialog.contact_review.items.every(item=>item.suggested)){
@@ -423,7 +439,8 @@ class Controller{
   if(dialog.contact_review){
    const review=dialog.contact_review;
    if(review.rejected||review.items.some(item=>!item.suggested)){
-    const missing=review.items.map(item=>item.field==='email'?'el correo correcto':'el teléfono con indicativo de país');
+    const missing=review.items.filter(item=>review.rejected||!item.suggested).map(item=>item.field==='email'?'el correo correcto':
+     item.suggested?'el teléfono con indicativo de país':'solo el indicativo de país del número que ya me diste (por ejemplo, +57)');
     return conclude(`¿Me compartes ${missing.join(' y ')}? Ya tengo los demás datos del viaje.`);
    }
    const values={...profile,...Object.fromEntries(review.items.map(item=>[item.field,item.suggested]))};
@@ -726,6 +743,10 @@ class Controller{
      }
      this.catalog.updateInventory(dialog.selected_departure);
      decision={message:'La disponibilidad o la vigencia cambió. Puedo volver a consultar esta salida o mostrarte otra. ¿Qué prefieres?',review_code:e.code};
+    }else if(e.code==='REQUEST_WITHDRAWN'){
+     const dialog=this.dialog(job.owner,job.conversation_id);
+     this.saveDialog(job.owner,job.conversation_id,{slots:{child_ages:[]},offers:[],cycle:Number(dialog.cycle||0)+1,conversation_id:job.conversation_id});
+     decision={message:'La agencia retiró esa solicitud. Si quieres preparar una nueva, dime el destino y te ayudo a revisar las salidas.'};
     }else if(['BOOKING_CONTACT_REQUIRED','BOOKING_CONTACT_CHANGED'].includes(e.code)){
      const dialog=this.dialog(job.owner,job.conversation_id);
      dialog.awaiting='contact';dialog.commercial.pending_question='contact';

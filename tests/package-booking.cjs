@@ -8,6 +8,7 @@ const {setTimeout: wait} = require('node:timers/promises');
 const {createGateway} = require('../integration/gateway.cjs');
 const {createServer} = require('../server.cjs');
 const {createRuntime} = require('./apps-script-mock.cjs');
+const {contactDetails}=require('../integration/customer-details.cjs');
 
 async function run() {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'tt-package-booking-'));
@@ -164,6 +165,28 @@ async function run() {
     assert.equal(contactBookings.length,2);
     assert.equal(new Set(contactBookings.map(record=>record.customer_id)).size,2,'A new public session does not inherit the previous customer record');
     assert.match(await nextVisitor.say('¿Cuántos cupos quedan en Cartagena?'),/35 cupos/);
+
+    const medellin=await traveler('medellin-short-answers');
+    await medellin.say('Hola');
+    assert.match(await medellin.say('5'),/Medellín y Encanto de Guatapé/);
+    assert.match(await medellin.say('si'),/Cuántos adultos/);
+    const nextQuestion=await medellin.say('2, no niños');
+    assert.match(nextQuestion,/nombre/i);
+    assert.doesNotMatch(nextQuestion,/cuántos adultos|viajan menores/i);
+    assert.equal(medellin.state().slots.adults,2);
+    assert.equal(medellin.state().slots.children_count,0);
+    assert.match(await medellin.say('Luis Ejemplo, luis-medellin@example.test'),/número de teléfono/i);
+    assert.match(await medellin.say('573001234567'),/Autorizas/i);
+    assert.match(await medellin.say('Autorizo'),/nombres completos/i);
+    const medellinSummary=await medellin.say('Luis Ejemplo, Luz Prueba');
+    assert.match(medellinSummary,/Teléfono: \+573001234567/);
+    assert.match(medellinSummary,/2 adulto\(s\)/);
+    assert.match(await medellin.say('Confirmo y acepto'),/quedó registrada y confirmada/i);
+    const phoneContext={question:{field:'contact',fields:['phone']}};
+    const partial=contactDetails('612345678',phoneContext);
+    assert.equal(partial.details.phone,undefined);
+    assert.equal(contactDetails('+34',phoneContext,{},partial.review).details.phone,'+34612345678');
+    console.log('PASS A traveler books Medellín with “2, no niños” and a Colombian number without a plus, without repeating either answer.');
 
     const byDuration = await traveler('duration');
     await byDuration.say('Hola tienes paquetes para Cartagena?');

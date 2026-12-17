@@ -56,6 +56,7 @@ const {createRuntime}=require('./apps-script-mock.cjs');const {Store}=require('.
   const client=await browser.newContext({reducedMotion:'reduce'}),owners=await browser.newContext();const page=await client.newPage(),admin=await owners.newPage();const errors=[];page.on('pageerror',e=>errors.push(e.message));admin.on('pageerror',e=>errors.push(e.message));
   await owners.addInitScript(()=>{
    window.bookingSoundNotes=0;
+   window.bookingSoundPeaks=[];
    window.officeAnnouncements=[];
    Object.defineProperty(window,'speechSynthesis',{value:{getVoices:()=>[],speak(utterance){
     window.officeAnnouncements.push({text:utterance.text,volume:utterance.volume,language:utterance.lang});
@@ -63,7 +64,7 @@ const {createRuntime}=require('./apps-script-mock.cjs');const {Store}=require('.
    window.AudioContext=class {
     state='running';currentTime=1;destination={};
     createOscillator(){return {frequency:{setValueAtTime(){}},connect(){},disconnect(){},start(){window.bookingSoundNotes++;},stop(){}};}
-    createGain(){return {gain:{setValueAtTime(){},exponentialRampToValueAtTime(){}},connect(){},disconnect(){}};}
+    createGain(){return {gain:{setValueAtTime(){},exponentialRampToValueAtTime(value){if(value>0.1)window.bookingSoundPeaks.push(value);}},connect(){},disconnect(){}};}
    };
   });
   await page.goto(base);await page.waitForFunction(()=>window.TT_REMOTE?.enabled);await admin.goto(base+'/admin.html');await admin.waitForFunction(()=>window.TT_REMOTE?.enabled);assert(await admin.locator('#demoLogin').isHidden());
@@ -161,6 +162,7 @@ const {createRuntime}=require('./apps-script-mock.cjs');const {Store}=require('.
   await admin.evaluate(()=>{
    Object.defineProperty(document,'visibilityState',{get:()=> 'hidden'});
    window.bookingSoundNotes=0;
+   window.bookingSoundPeaks=[];
    window.officeAnnouncements=[];
   });
   async function say(text,expected){await page.locator('#chatInput').fill(text);await page.locator('#chatForm').evaluate(f=>f.requestSubmit());try{await page.waitForFunction(t=>document.querySelector('#messages').textContent.includes(t),expected,{timeout:15000});}catch(e){console.error('EXPECTED',expected,'UI',await page.locator('#messages').textContent(),'JOBS',gateway.store.db.prepare('SELECT id,status,error FROM jobs').all(),'SYNC',await page.evaluate(()=>TT.sync.getStatus()));throw e;}await page.waitForFunction(()=>document.querySelector('#typingIndicator').hidden);}
@@ -178,6 +180,7 @@ const {createRuntime}=require('./apps-script-mock.cjs');const {Store}=require('.
   await say('Acepto las condiciones y confirmo la reserva','quedó registrada y confirmada');assert.equal(runtime.records('bookings').filter(b=>b.status==='confirmed').length,1);
   await admin.waitForFunction(()=>TT.read().bookings?.some(b=>b.status==='confirmed'));await page.waitForFunction(()=>document.querySelector('.booking-success-card')||document.querySelector('[role="status"]')?.textContent.includes('reserva'));
   await admin.waitForFunction(()=>window.bookingSoundNotes===18);
+  assert.deepEqual(await admin.evaluate(()=>window.bookingSoundPeaks),Array(18).fill(0.64));
   const announcements=await admin.evaluate(()=>window.officeAnnouncements);
   assert.equal(announcements.length,2);
   assert.match(announcements[0].text,/Nueva solicitud de viaje.*Cartagena.*2 viajeros/);
@@ -193,6 +196,17 @@ const {createRuntime}=require('./apps-script-mock.cjs');const {Store}=require('.
   await admin.locator('.trip-summary .payment-badge').waitFor();
   assert((await admin.locator('.trip-summary').first().textContent()).includes('Cartagena'));
   const cid=await page.evaluate(()=>TurismoTropicalChat.getContext().conversation_id);const outsider=await browser.newContext();await outsider.request.get(base+'/api/session');const stolen=await outsider.request.post(base+'/api/gateway',{data:{protocol:'tt-gateway-v1',action:'sync.push',request_id:'stolen-conversation-001',payload:{intent:{type:'chat.reply.request',conversation_id:cid,section:'national'}}}});assert.equal(stolen.status(),403);await outsider.close();
+  const push=(context,intent,headers)=>context.request.post(base+'/api/gateway'+(context===client?'':'?panel=1'),{headers,data:{protocol:'tt-gateway-v1',action:'sync.push',request_id:crypto.randomUUID(),payload:{intent}}});
+  assert.equal((await push(client,{type:'record.archive',collection:'requests',id:runtime.records('bookings')[0].request_id})).status(),403);
+  const withdrawIntent={type:'record.archive',collection:'requests',id:runtime.records('bookings')[0].request_id,booking_id:''};
+  assert.equal((await push(owners,withdrawIntent,{Origin:'https://untrusted.example'})).status(),403);
+  const stale=await push(owners,withdrawIntent);
+  assert.equal(stale.status(),409);assert.equal((await stale.json()).error.code,'VERSION_CONFLICT');
+  const visitorMessage=(await page.evaluate(()=>TT.read().conversations.find(item=>item.id===TurismoTropicalChat.getContext().conversation_id).messages.find(item=>item.role==='user')));
+  const writeMessage=(message)=>client.request.post(base+'/api/gateway',{data:{protocol:'tt-gateway-v1',action:'sync.push',request_id:crypto.randomUUID(),payload:{intent:{type:'messages.append',collection:'conversations',id:cid,section:'national',messages:[message]}}}});
+  assert.equal((await writeMessage({external_id:visitorMessage.id,role:'user',content:visitorMessage.text})).status(),200);
+  const conflict=await writeMessage({external_id:visitorMessage.id,role:'user',content:'Un cambio de contenido'});
+  assert.equal(conflict.status(),409);assert.equal((await conflict.json()).error.code,'MESSAGE_CONFLICT');
   assert.equal(runtime.records('customers').length,1);assert.deepEqual(errors,[]);console.log('PASS Browser chat → actual backend mock → accepted booking → owner live update → success UI; other client isolated');
   const booked=runtime.records('bookings')[0],lookupProspect=()=>runtime.records('prospects').find(row=>row.id===booked.prospect_id);
   const changeEmail=email=>runtime.post('prospects.upsert',{id:booked.prospect_id,email,expected_version:lookupProspect().version},{role:'admin'});
@@ -343,11 +357,23 @@ const {createRuntime}=require('./apps-script-mock.cjs');const {Store}=require('.
   assert.equal(runtime.records('bookings')[0].status,'confirmed','Removing a customer from the panel preserves its confirmed booking');
   assert(runtime.records('config').some(row=>row.id.startsWith('admin.hidden.customers.')));
   await forgot.goto(base+'/admin.html#requests');
-  await forgot.locator('#requestTable [data-open-request]').first().click();
+  const existingRequest=gateway.store.recordAny('requests',archivedBooking.request_id);
+  const extra=await push(client,{type:'record.patch',collection:'requests',id:'request-office-remaining',patch:{name:'Laura Prueba',destination:'Manizales',section:'national',travelers:2}});
+  assert.equal(extra.status(),200);
+  const badge=forgot.locator('#adminNav a[href="#requests"] .attention');
+  await forgot.waitForFunction(()=>document.querySelector('#adminNav [href="#requests"] .attention').textContent==='2');
+  const targetRow=forgot.locator(`[data-open-request="${archivedBooking.request_id}"]`);
+  await targetRow.click();
   await forgot.getByRole('button',{name:'Retirar reserva'}).click();
   await forgot.locator('#confirmAction').click();
-  await forgot.locator('#requestTable [data-open-request]').waitFor({state:'hidden'});
-  await waitForArchive('requests');
+  await targetRow.waitFor({state:'hidden'});
+  assert.equal(await badge.textContent(),'1');
+  assert.equal(await forgot.locator('#requestTable [data-open-request]').count(),1);
+  assert.equal(await forgot.evaluate(()=>TT.sync.getStatus().queue.filter(item=>item.intent.collection==='requests').length),0);
+  await forgot.evaluate(record=>TT.sync.applyUpdates([{collection:'requests',version:record.serverVersion,record}]),existingRequest.record);
+  assert.equal(await badge.textContent(),'1');
+  await forgot.reload();await forgot.locator('#requestTable [data-open-request="request-office-remaining"]').waitFor();
+  assert.equal(await badge.textContent(),'1');
   assert.equal(runtime.records('bookings').find(row=>row.id===archivedBooking.id).status,'cancelled');
   assert.equal(runtime.records('departures').find(row=>row.id===archivedBooking.departure_id).seats_reserved,0);
   console.log('PASS Admin removes a linked customer without removing travel history, and cancels and archives a reservation through the panel');

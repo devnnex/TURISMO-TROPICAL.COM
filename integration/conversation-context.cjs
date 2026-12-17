@@ -5,6 +5,7 @@ const fold = normalizeCustomerText;
 const plain = value => fold(value).replace(/[¡!¿?.,;:]+/g, ' ').replace(/\s+/g, ' ').trim();
 const numberWords = {un:1,uno:1,una:1,dos:2,tres:3,cuatro:4,cinco:5,seis:6,siete:7,ocho:8,nueve:9,diez:10,once:11,doce:12,trece:13,catorce:14,quince:15,dieciseis:16,diecisiete:17,dieciocho:18,diecinueve:19,veinte:20};
 const numberText = value => plain(value).replace(/\b(?:un|uno|una|dos|tres|cuatro|cinco|seis|siete|ocho|nueve|diez|once|doce|trece|catorce|quince|dieciseis|diecisiete|dieciocho|diecinueve|veinte)\b/g, word => numberWords[word]);
+const noChildren = /\b(?:solo adultos|(?:sin|no(?:(?: hay| van| viajan| llevamos))?|ningun[oa]?) (?:ninos?|ninas?|menores?|peques))\b/;
 
 function shortAffirmation(message) {
   const text = plain(message);
@@ -74,11 +75,17 @@ function contextualAnswer(message, context) {
   if(field==='data_review'&&affirmation!==null)return {field,accepted:affirmation};
   if(field==='customer_details'||context?.question?.fields?.length){const parsed=contactDetails(message,context);if(Object.keys(parsed.details).length||parsed.review.length)return {field:'customer_details'};}
   if (field === 'children' && affirmation !== null) return {field,has_children:affirmation};
+  if (field === 'children' && noChildren.test(text)) return {field,has_children:false};
   if (field === 'party' || field === 'travelers') {
-    const count = text.match(field==='party'
+    const withoutChildren = noChildren.test(text);
+    const group = withoutChildren ? text.replace(noChildren,'').trim().replace(/(?:^y | y$)/,'').trim() : text;
+    const count = group.match(field==='party'
       ? /^(?:(?:si|correcto|bueno) )?(?:(?:ya te dije que )?(?:somos|seremos|viajamos|viajaremos|vamos|iremos|son) )?(\d{1,2})(?: (?:adultos?|grandes))?(?: (?:y )?(\d{1,2}) (?:ninos|ninas|menores|peques))?(?: (?:gracias|en total))?$/
       : /^(?:somos |viajamos |son )?(\d{1,2})(?: (?:adultos|personas|viajeros|pasajeros))?(?: gracias)?$/);
-    if (count && Number(count[1]) > 0) return {field,count:Number(count[1]),...(count[2]!=null?{children:Number(count[2])}:{})};
+    if (count && Number(count[1]) > 0) {
+      const children=count[2]!=null?Number(count[2]):withoutChildren?0:undefined;
+      return {field:field==='travelers'&&children===0?'party':field,count:Number(count[1]),...(children!==undefined?{children}:{})};
+    }
   }
   if (field === 'child_ages') {
     if (affirmation === false) return {field:'children',has_children:false};

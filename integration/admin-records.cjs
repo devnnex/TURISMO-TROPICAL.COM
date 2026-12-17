@@ -23,11 +23,14 @@ function createAdminRecords({store,controller,publish}) {
  async function archive(intent,requestId) {
   const {collection,id}=intent;
   if(!archiveCollections.includes(collection))return null;
-  const saved=(await api('records.hide',{entity:collection,id},requestId,'archive')).data;
+  const payload={entity:collection,id};
+  if(Object.hasOwn(intent,'booking_id'))payload.booking_id=intent.booking_id;
+  const saved=(await api('records.hide',payload,requestId,'archive')).data;
   const updates=saved.hidden.map(({entity,id:recordId})=>{
    store.set(hiddenKey(entity,recordId),true);
    const current=store.recordAny(entity,recordId);
-   return {collection:entity,version:current?.record.serverVersion||1,record:{id:recordId,deleted:true}};
+   const version=entity==='requests'?saved.cancelled?.request_version:entity==='bookings'?saved.cancelled?.version:1;
+   return {collection:entity,version:Math.max(current?.record.serverVersion||1,version||1),record:{id:recordId,deleted:true}};
   });
   if(saved.cancelled){
    const current=store.recordAny('bookings',saved.cancelled.booking_id);

@@ -34,16 +34,16 @@
     if(audio?.state!=='running')return;
     const start=Math.max(audio.currentTime,audioUntil);
     audioUntil=start+2.8;
-    [0,1.12,2.24].forEach(offset=>{
-      [523.25,659.25,783.99].forEach((frequency,index)=>{
-        const at=start+offset+index*0.11,tone=audio.createOscillator(),volume=audio.createGain();
-        tone.type='sine';
+    [0,0.96,1.92].forEach(offset=>{
+      [880,1174.66,1567.98].forEach((frequency,index)=>{
+        const at=start+offset+index*0.24,tone=audio.createOscillator(),volume=audio.createGain();
+        tone.type='triangle';
         tone.frequency.setValueAtTime(frequency,at);
         volume.gain.setValueAtTime(0.001,at);
-        volume.gain.exponentialRampToValueAtTime(offset===0?0.25:0.15,at+0.02);
-        volume.gain.exponentialRampToValueAtTime(0.001,at+0.19);
+        volume.gain.exponentialRampToValueAtTime(0.64,at+0.025);
+        volume.gain.exponentialRampToValueAtTime(0.001,at+0.21);
         tone.connect(volume);volume.connect(audio.destination);
-        tone.start(at);tone.stop(at+0.20);
+        tone.start(at);tone.stop(at+0.22);
         tone.onended=()=>{tone.disconnect();volume.disconnect();};
       });
     });
@@ -466,7 +466,6 @@
       subscribed: pushRegistered,
       backgroundConfigured: !!config.gatewayUrl && !!config.vapidPublicKey,
       unread: records.filter((r) => !r.read).length,
-      unreadRequests:records.filter(r=>r.requestId&&!r.read).map(r=>r.requestId),
       error: lastError,
     };
   }
@@ -488,7 +487,6 @@
       if (count) navigator.setAppBadge?.(count)?.catch?.(() => {});
       else navigator.clearAppBadge?.()?.catch?.(() => {});
     } catch {}
-    window.dispatchEvent(new CustomEvent('tt:request-unread',{detail:stateSnapshot().unreadRequests}));
   }
   function render() {
     const shell = document.getElementById('adminShell');

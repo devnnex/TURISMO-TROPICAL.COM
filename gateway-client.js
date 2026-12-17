@@ -102,6 +102,11 @@
  };
  window.TT_REMOTE.readCatalog=(refresh=false)=>request('/api/admin/catalog'+(refresh?'?actualizar=1':''),null,45000);
  window.TT_REMOTE.saveCatalog=fields=>request('/api/admin/catalog',fields,45000);
+ window.TT_REMOTE.archiveTrip=async({collection,id,bookingId,requestId})=>{
+  const result=await request('/api/gateway',{protocol:'tt-gateway-v1',action:'sync.push',request_id:requestId,
+   payload:{intent:{type:'record.archive',collection,id,booking_id:bookingId}}},45000);
+  TT.sync.applyUpdates(result.updates);
+ };
  window.TT_REMOTE.saveBrand=async(fields)=>{
   const {brand}=await request('/api/admin/brand',fields);
   applyBrand(brand);

@@ -32,6 +32,7 @@
     'bookings',
   ];
   const versions = new Map();
+  const archived = new Set();
   const volatileQueue = new Map();
   const pendingReplies = new Map();
   const pollLockKey = panel?'turismo-tropical:admin-poll-start:v1':'turismo-tropical:poll-start:v1';
@@ -268,13 +269,14 @@
           const index = data[item.collection].findIndex((r) => r.id === record.id),
             local = index >= 0 ? data[item.collection][index] : {};
           const prior = Math.max(versions.get(key) || 0, Number(local.serverVersion || 0));
-          if (!Number.isSafeInteger(version) || version < 1 || version < prior) continue;
-          versions.set(key, version);
-          const overlays = pendingFor(item.collection, record.id).filter((q) => q.id !== sourceMutation);
+          if (!Number.isSafeInteger(version) || version < 1 || (!record.deleted && (version < prior || archived.has(key)))) continue;
+          versions.set(key, Math.max(version,prior));
           if (record.deleted) {
-            if (!overlays.length && index >= 0) data[item.collection].splice(index, 1);
+            archived.add(key);
+            if (index >= 0) data[item.collection].splice(index, 1);
             continue;
           }
+          const overlays = pendingFor(item.collection, record.id).filter((q) => q.id !== sourceMutation);
           const merged = { ...local, ...record, serverVersion: version };
           if (item.collection === 'conversations') {
             const previousIds = new Set((local.messages || []).map((m, i) => m.id || `${record.id}.m${i}`));

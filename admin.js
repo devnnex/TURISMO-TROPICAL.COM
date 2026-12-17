@@ -20,8 +20,7 @@
   $('#openAdminSidebar').onclick=()=>sidebar(true);$('#adminBackdrop').onclick=()=>sidebar(false);
   document.addEventListener('keydown',e=>{if(e.key==='Escape'&&$('#adminSidebar').classList.contains('open'))sidebar(false);if(e.key==='Tab'&&$('#adminSidebar').classList.contains('open')){const items=[...$('#adminSidebar').querySelectorAll('button,a')];if(e.shiftKey&&document.activeElement===items[0]){e.preventDefault();items.at(-1).focus();}else if(!e.shiftKey&&document.activeElement===items.at(-1)){e.preventDefault();items[0].focus();}}});
   window.addEventListener('resize',()=>{if(innerWidth>760&&$('#adminSidebar').classList.contains('open'))sidebar(false);});
-  function renderNav(){const d=read();const newRequests=new Set([...d.requests.filter(r=>r.status==='Nueva').map(r=>r.id),...(window.TTNotifications?.getState().unreadRequests||[])]);$('#adminNav').innerHTML=nav.map(n=>`<a href="#${n.id}" class="${route===n.id?'active':''}" ${route===n.id?'aria-current="page"':''}>${icon(n.icon)}${n.title}${n.id==='conversations'?`<span class="nav-badge">${d.conversations.filter(c=>c.status!=='Resuelta').length}</span>`:n.id==='requests'?`<span class="nav-badge attention">${newRequests.size}</span>`:''}</a>`).join('');}
-  window.addEventListener('tt:request-unread',()=>{if(authenticated())renderNav();});
+  function renderNav(){const d=read();$('#adminNav').innerHTML=nav.map(n=>`<a href="#${n.id}" class="${route===n.id?'active':''}" ${route===n.id?'aria-current="page"':''}>${icon(n.icon)}${n.title}${n.id==='conversations'?`<span class="nav-badge">${d.conversations.filter(c=>c.status!=='Resuelta').length}</span>`:n.id==='requests'?`<span class="nav-badge attention">${d.requests.length}</span>`:''}</a>`).join('');}
   function heading(eyebrow,title,copy,actions=''){return `<div class="page-heading"><div>${eyebrow?`<span class="eyebrow">${eyebrow}</span>`:''}<h1>${title}</h1><p>${copy}</p></div>${actions?`<div class="page-heading-actions">${actions}</div>`:''}</div>`;}
   function empty(title,copy,ico='search'){return `<div class="empty-state">${icon(ico)}<h3>${title}</h3><p>${copy}</p></div>`;}
   function searchHTML(id,placeholder,value=''){return `<div class="search-field">${icon('search')}<input id="${id}" type="search" placeholder="${placeholder}" aria-label="${placeholder}" value="${esc(value)}" autocomplete="off"></div>`;}
@@ -133,6 +132,23 @@
       renderRoute();
       if(!window.TT_REMOTE?.enabled)toast('Registro retirado.');
     },linked?'Retirar reserva':'Eliminar');
+    if(window.TT_REMOTE?.enabled&&['requests','bookings'].includes(collection)){
+      const button=$('#confirmAction'),label=button.textContent,requestId=crypto.randomUUID();
+      const feedback=document.createElement('p');feedback.className='form-error';feedback.setAttribute('role','alert');feedback.hidden=true;
+      button.closest('.modal-actions').before(feedback);
+      button.onclick=async()=>{
+        button.disabled=true;button.textContent='Retirando…';feedback.hidden=true;
+        try{
+          await TT_REMOTE.archiveTrip({collection,id,bookingId:collection==='bookings'?id:selected.bookingId||'',requestId});
+          if(!button.isConnected)return;
+          closeModal();
+          if(route==='requests')renderRequests();
+        }catch(error){
+          feedback.textContent=error.code==='VERSION_CONFLICT'?'La solicitud cambió. Vuelve a abrirla para revisar sus datos.':'No pudimos retirar la solicitud. Puedes intentarlo de nuevo.';
+          feedback.hidden=false;button.textContent=label;button.disabled=false;
+        }
+      };
+    }
     return;
   }if(closest('[data-new-request]'))requestForm();const rid=closest('[data-open-request]')?.dataset.openRequest;if(rid)openRequest(rid);const cid=closest('[data-conversation]')?.dataset.conversation;if(cid){selectedConversation=cid;renderConversationList();renderConversationDetail();$('#conversationWorkspace').classList.add('detail-open');}const chart=closest('[data-chart]')?.dataset.chart;if(chart){chartMode=chart;renderDashboard();}if(closest('[data-new-destination]'))destinationForm();const did=closest('[data-edit-destination]')?.dataset.editDestination;if(did)destinationForm(did);if(closest('[data-new-customer]'))customerForm();const customer=closest('[data-edit-customer]')?.dataset.editCustomer;if(customer)customerForm(customer);const ctx=closest('[data-context]')?.dataset.context;if(ctx){selectedContext=ctx;renderAssistant();}if(closest('[data-new-team]'))teamForm();const member=closest('[data-edit-team]')?.dataset.editTeam;if(member)teamForm(member);const uid=closest('[data-toggle-team]')?.dataset.toggleTeam;if(uid){update(d=>{const u=d.team.find(t=>t.id===uid);if(u)u.active=!u.active;});renderTeam();toast('Estado del integrante actualizado.');}});
   document.addEventListener('change',e=>{const id=e.target.dataset.toggleDestination;if(id&&authenticated()){update(d=>{const dest=d.destinations.find(x=>x.id===id);if(dest)dest.enabled=e.target.checked;});$('#destinationAdminGrid').innerHTML=destinationCardsHTML();toast(e.target.checked?'Destino visible para los viajeros.':'Destino oculto de la experiencia del viajero.');}});

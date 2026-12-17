@@ -2199,8 +2199,9 @@ function ttSaveRequest_(ctx, p) {
     'assigned_to',
     'notes',
   ]);
-  const id = ttId_(p.id, 'id', false) || ctx.tx.id('request'),
-    old = ctx.tx.get('requests', id),
+  const id = ttId_(p.id, 'id', false) || ctx.tx.id('request');
+  ttRequireOpenRequest_(ctx.repo,id);
+  const old = ctx.tx.get('requests', id),
     fields = Object.assign({}, ttPartyReferences_(ctx, p, old), ttTripFields_(p));
   if (!old) {
     fields.status = 'new';
@@ -2912,6 +2913,7 @@ function ttAcceptance_(p, ctx) {
 function ttAcceptQuote_(ctx, p) {
   ttKeys_(p, ['quote_id', 'expected_version', 'acceptance']);
   const quote = ctx.tx.require('quotes', ttId_(p.quote_id, 'quote_id', true));
+  ttRequireOpenRequest_(ctx.repo,quote.request_id);
   if (['draft', 'sent'].indexOf(quote.status) < 0 || quote.valid_until <= ctx.now)
     ttFail_('QUOTE_EXPIRED', 'La cotización no admite aceptación. Solicita otra.', 409, false);
   const accept = ttAcceptance_(p.acceptance, ctx);
@@ -3004,6 +3006,7 @@ function ttValidateDeparture_(ctx, departureId, seats, ownHold) {
 function ttCreateBooking_(ctx, p) {
   ttKeys_(p, ['id', 'quote_id', 'expected_quote_version', 'hold', 'hold_minutes', 'notes']);
   const quote = ctx.tx.require('quotes', ttId_(p.quote_id, 'quote_id', true));
+  ttRequireOpenRequest_(ctx.repo,quote.request_id);
   if (!Number.isSafeInteger(p.expected_quote_version) || p.expected_quote_version !== Number(quote.version))
     ttFail_('VERSION_CONFLICT', 'Lee la cotización actual antes de crear la pre-reserva.', 409, false);
   if (['sent', 'accepted'].indexOf(quote.status) < 0 || quote.valid_until <= ctx.now)
@@ -3073,6 +3076,7 @@ function ttCreateBooking_(ctx, p) {
 function ttConfirmBooking_(ctx, p) {
   ttKeys_(p, ['booking_id', 'expected_version', 'acceptance', 'supplier_id', 'provider_reference', 'passenger_names', 'contact']);
   let b = ctx.tx.require('bookings', ttId_(p.booking_id, 'booking_id', true));
+  ttRequireOpenRequest_(ctx.repo,b.request_id);
   if (b.status !== 'pending')
     ttFail_('INVALID_TRANSITION', 'Solo una pre-reserva pendiente puede confirmarse.', 409, false);
   if (p.expected_version !== Number(b.version))
@@ -3335,12 +3339,19 @@ function ttCancelBooking_(ctx, p) {
     refund_executed: false,
   };
 }
+function ttAdminHiddenKey_(entity,id) {
+  return 'admin.hidden.'+entity+'.'+ttDigest_(id).slice(0,24);
+}
+function ttRequireOpenRequest_(repo,id) {
+  if(id&&repo.get('config',ttAdminHiddenKey_('requests',id)))
+    ttFail_('REQUEST_WITHDRAWN','La agencia retiró esta solicitud.',409,false);
+}
 function ttHide_(ctx,p) {
   ttKeys_(p,['entity','id','booking_id']);
   const entity=ttEnum_(p.entity,['requests','bookings','customers','prospects','conversations','team'],'entity',true);
   const item=ctx.tx.require(entity,ttId_(p.id,'id',true));
   const bookingId=entity==='bookings'?item.id:entity==='requests'?item.booking_id:'';
-  if(p.booking_id && p.booking_id!==bookingId)
+  if(Object.prototype.hasOwnProperty.call(p,'booking_id') && p.booking_id!==(bookingId||''))
     ttFail_('VERSION_CONFLICT','La solicitud cambió. Vuelve a abrir el detalle.',409,false);
   const booking=bookingId && ctx.tx.require('bookings',bookingId);
   let cancelled=null;
@@ -3355,7 +3366,7 @@ function ttHide_(ctx,p) {
   if(booking && entity==='requests')hidden.push({entity:'bookings',id:booking.id});
   if(booking && entity==='bookings' && booking.request_id)hidden.push({entity:'requests',id:booking.request_id});
   hidden.forEach(function (target) {
-    const key='admin.hidden.'+target.entity+'.'+ttDigest_(target.id).slice(0,24);
+    const key=ttAdminHiddenKey_(target.entity,target.id);
     ctx.tx.save('config',key,{value_json:JSON.stringify(target),description:'Registro retirado del panel comercial.'},undefined,{internal:true});
   });
   return {hidden:hidden,cancelled:cancelled};

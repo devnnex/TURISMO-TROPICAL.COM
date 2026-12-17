@@ -86,7 +86,11 @@ function createGateway({root,store:providedStore,backendCall,fetchWorkflow=fetch
    'Path=/; SameSite=Lax'+(config().publicOrigin.startsWith('https:')?'; Secure':'');
   res.setHeader('Set-Cookie',cookieName(req)+'='+(s?cookie(s.id):'')+'; HttpOnly; '+flags+'; Max-Age='+(s?2592000:0));
  }
- function origin(req){const given=req.headers.origin;if(given&&!fromPages(req)&&given!==config().publicOrigin&&given!==`http://${req.headers.host}`)throw new GatewayError('ORIGIN_DENIED','Origen no autorizado.',false,403);}
+ function origin(req){
+  const given=req.headers.origin,configured=config().publicOrigin;
+  const local=!configured.startsWith('https:')&&/^http:\/\/(?:localhost|127\.0\.0\.1)(?::\d+)?$/.test(given||'')&&given===`http://${req.headers.host}`;
+  if(given&&!fromPages(req)&&given!==configured&&!local)throw new GatewayError('ORIGIN_DENIED','Origen no autorizado.',false,403);
+ }
  function limit(req,key,max=120){const id=key+':'+((process.env.TT_PAGES_ORIGIN&&req.headers['x-tropi-client-ip'])||req.socket.remoteAddress||''),old=rate.get(id)||{n:0,until:Date.now()+60000};if(old.until<Date.now()){old.n=0;old.until=Date.now()+60000;}old.n++;rate.set(id,old);if(rate.size>2000){for(const [k,v]of rate)if(v.until<Date.now())rate.delete(k);}if(old.n>max)throw new GatewayError('RATE_LIMIT','Espera un momento antes de continuar.',true,429);}
  const contexts=new Map();
   function operationRecoveryReply(job){
@@ -147,6 +151,12 @@ function createGateway({root,store:providedStore,backendCall,fetchWorkflow=fetch
  }
  async function mutation(s,p,requestId){
   const intent=p.intent;if(!intent||typeof intent.type!=='string')throw new GatewayError('INVALID_INTENT','Falta la intención del cambio.');
+  if(intent.type==='record.archive'){
+   if(s.role!=='admin')throw new GatewayError('FORBIDDEN','Solo la agencia puede retirar registros.',false,403);
+   const validId=value=>typeof value==='string'&&/^[A-Za-z0-9][A-Za-z0-9_.:@-]{0,159}$/.test(value);
+   if(!validId(intent.id)||(Object.hasOwn(intent,'booking_id')&&intent.booking_id!==''&&!validId(intent.booking_id)))
+    throw new GatewayError('INVALID_ID','La referencia del registro no es válida.');
+  }
   const digest=hash(JSON.stringify(p)),existing=store.mutation(requestId);if(existing){if(existing.owner!==s.id||existing.hash!==digest)throw new GatewayError('IDEMPOTENCY_CONFLICT','El identificador ya corresponde a otra operación.',false,409);if(existing.result)return JSON.parse(existing.result);}else store.startMutation(requestId,s.id,digest);
   let data={committed:true,updates:[]};
   const target=s.role==='admin'&&intent.id?store.recordAny(intent.collection||'conversations',intent.id):null;
@@ -165,7 +175,8 @@ function createGateway({root,store:providedStore,backendCall,fetchWorkflow=fetch
   }else if(intent.type==='record.patch'&&intent.collection==='conversations'){
    data.updates=[await controller.metadata(s.id,{...intent.patch,id:intent.id},requestId)];
   }else if(intent.type==='messages.append'){
-   data.updates=await controller.append(target?.owner||s.id,intent.id,intent.section,intent.messages||[],requestId,s.role==='admin');
+   const conversation=s.role==='admin'?store.recordAny('conversations',intent.id):null;
+   data.updates=await controller.append(conversation?.owner||s.id,intent.id,intent.section,intent.messages,requestId,s.role==='admin');
   }else if(intent.type==='chat.reply.request'){
    const c=controller.assertConversation(s.id,intent.conversation_id);if(!c||c.section!==intent.section)throw new GatewayError('INVALID_CONTEXT','La conversación no corresponde a esta sección.');
    const last=[...(c.messages||[])].reverse().find(m=>m.role==='user');if(!last)throw new GatewayError('INVALID_MESSAGE','Falta el mensaje del viajero.');
@@ -375,8 +386,11 @@ function createGateway({root,store:providedStore,backendCall,fetchWorkflow=fetch
      if(typeof p.request_id!=='string'||!/^[a-zA-Z0-9_.:-]{8,120}$/.test(p.request_id))throw new GatewayError('INVALID_ID','Identificador de operación no válido.');
      const key='mutation:'+s.id+':'+p.request_id;let task=inflight.get(key);if(!task){task=mutation(s,p.payload||{},p.request_id).finally(()=>inflight.delete(key));inflight.set(key,task);}result=await task;
     }else if(p.action==='sync.pull'){
-     if (s.role === 'admin') refreshPayments();
-     if(p.payload?.cursor_epoch&&p.payload.cursor_epoch!==epoch)throw new GatewayError('CURSOR_RESET','Se debe reiniciar la sincronizaci\u00f3n.',false,409);const cursor=Number(p.payload?.cursor||0);if(!Number.isSafeInteger(cursor)||cursor<0)throw new GatewayError('INVALID_CURSOR','Cursor no válido.');const events=store.events(s,cursor);result={events:events.filter(e=>e.type!=='update').map(e=>({type:e.type,detail:e.data})),updates:events.filter(e=>e.type==='update').flatMap(e=>e.data.updates||[]),cursor:events.length?events.at(-1).seq:Math.max(cursor,store.cursor()),cursor_epoch:epoch};
+    if (s.role === 'admin') refreshPayments();
+     if(p.payload?.cursor_epoch&&p.payload.cursor_epoch!==epoch)throw new GatewayError('CURSOR_RESET','Se debe reiniciar la sincronizaci\u00f3n.',false,409);const cursor=Number(p.payload?.cursor||0);if(!Number.isSafeInteger(cursor)||cursor<0)throw new GatewayError('INVALID_CURSOR','Cursor no válido.');const events=store.events(s,cursor);result={events:events.filter(e=>e.type!=='update').map(e=>({type:e.type,detail:e.data})),updates:events.filter(e=>e.type==='update').flatMap(e=>e.data.updates||[]).map(update=>{
+      const {collection,record}=update;
+      return s.role==='admin'&&adminRecords.hidden(collection,record.id)?{...update,record:{id:record.id,deleted:true}}:update;
+     }),cursor:events.length?events.at(-1).seq:Math.max(cursor,store.cursor()),cursor_epoch:epoch};
     }else if(p.action==='push.subscribe'){if(s.role!=='admin')throw new GatewayError('FORBIDDEN','Solo los dueños pueden suscribirse a los avisos.',false,403);await push.subscribe({owner_id:s.id,device_id:p.payload?.device_id,subscription:p.payload?.subscription});result={committed:true,subscribed:true};}
     else if(p.action==='push.unsubscribe'){if(s.role!=='admin')throw new GatewayError('FORBIDDEN','Se requiere acceso de la agencia.',false,403);await push.unsubscribe({owner_id:s.id,endpoint:p.payload?.endpoint});result={committed:true,unsubscribed:true};}
     else throw new GatewayError('UNKNOWN_ACTION','Acción no disponible.');return json(res,200,{ok:true,data:result});

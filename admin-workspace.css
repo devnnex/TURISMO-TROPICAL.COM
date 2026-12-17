@@ -1,0 +1,291 @@
+.admin-page .brand-studio {
+  display: grid;
+  grid-template-columns: minmax(0, 1.28fr) minmax(0, 1fr);
+  gap: clamp(18px, 3vw, 32px);
+  align-items: start;
+}
+
+.admin-page .brand-editor {
+  padding: clamp(22px, 3vw, 36px);
+  border-radius: 24px;
+}
+
+.admin-page .brand-editor h2 {
+  margin: 0 0 4px;
+  font-size: clamp(19px, 2vw, 25px);
+  letter-spacing: -.025em;
+}
+
+.admin-page .brand-fields {
+  display: grid;
+  gap: 16px;
+}
+
+.admin-page .brand-editor .settings-form {
+  gap: 24px;
+}
+
+.admin-page .brand-editor label {
+  font-size: 14px;
+}
+
+.admin-page .brand-editor input:not([type=color],[type=file]) {
+  font-size: 16px;
+}
+
+.admin-page .brand-drop {
+  position: relative;
+  display: grid;
+  grid-template-columns: 62px minmax(0, 1fr) 22px;
+  gap: 16px;
+  align-items: center;
+  margin: 8px 0 9px;
+  padding: 15px;
+  border: 1px dashed #8eacbd;
+  border-radius: 17px;
+  background: #f4f8fb;
+  color: #12384e;
+  cursor: pointer;
+}
+
+.admin-page .brand-drop:hover,
+.admin-page .brand-drop[data-dragging=true] {
+  background: #e9f4fa;
+  border-color: #1e739e;
+}
+
+.admin-page .brand-drop:focus-within {
+  outline: 2px solid #0c74ad;
+  outline-offset: 2px;
+}
+
+.admin-page .brand-drop img {
+  display: block;
+  width: 62px;
+  height: 62px;
+  padding: 5px;
+  object-fit: contain;
+  border-radius: 12px;
+  background: white;
+}
+
+.admin-page .brand-drop strong,
+.admin-page .brand-drop small {
+  display: block;
+  overflow-wrap: anywhere;
+}
+
+.admin-page .brand-drop small {
+  margin-top: 4px;
+  color: #4b6271;
+  font-size: 12px;
+}
+
+.admin-page .brand-file {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  clip-path: inset(50%);
+  overflow: hidden;
+}
+
+.admin-page .brand-save {
+  display: flex;
+  justify-content: flex-end;
+}
+
+.admin-page .brand-preview-column {
+  display: grid;
+  gap: 18px;
+}
+
+.admin-page .brand-studio-preview {
+  --preview-brand: #087fc4;
+  position: relative;
+  background: linear-gradient(135deg, #102739 4%, #123c53 70%, color-mix(in srgb, var(--preview-brand) 32%, #142d3c) 100%);
+  overflow: hidden;
+  isolation: isolate;
+  padding: clamp(26px, 4vw, 44px);
+  border: 1px solid #23465b;
+  border-radius: 24px;
+  box-shadow: 0 14px 35px #10273922;
+  min-height: 260px;
+}
+
+.admin-page .brand-studio-preview::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  background: repeating-radial-gradient(ellipse at 106% 107%, transparent 0 20px, #e9faff15 22px 23px, transparent 25px 42px);
+}
+
+.admin-page .brand-preview-caption {
+  margin: 0 0 26px;
+  color: #b9d4e3;
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.admin-page .brand-preview-lockup {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 16px;
+  color: #fff;
+}
+
+.admin-page .brand-preview-lockup img {
+  padding: 6px;
+  border-radius: 15px;
+  background: #fff;
+  object-fit: contain;
+}
+
+.admin-page .brand-preview-lockup strong {
+  display: block;
+  font-size: clamp(18px, 2.2vw, 27px);
+  letter-spacing: -.035em;
+  overflow-wrap: anywhere;
+}
+
+.admin-page .brand-preview-lockup span {
+  display: block;
+  color: #cbdfeb;
+  font-size: 10px;
+  letter-spacing: .08em;
+  overflow-wrap: anywhere;
+}
+
+.admin-page .brand-preview-example {
+  margin-top: 35px;
+}
+
+.admin-page .brand-studio-preview .brand-preview-example p {
+  margin: 0 0 13px;
+  color: white;
+  font-size: clamp(17px, 2vw, 25px);
+  line-height: 1.2;
+}
+
+.admin-page .brand-preview-example span {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 13px;
+  background: color-mix(in srgb, var(--preview-brand) 65%, #103146);
+  border: 1px solid #ffffff57;
+  border-radius: 8px;
+  color: white;
+  font-size: 13px;
+}
+
+.admin-page .brand-preview-column .recovery-settings {
+  margin: 0;
+  border-radius: 19px;
+}
+
+.admin-page .catalog-plans {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 340px), 1fr));
+  align-items: start;
+  gap: 20px;
+}
+
+.admin-page .catalog-toolbar {
+  align-items: center;
+  gap: 12px;
+}
+
+.admin-page .catalog-toolbar #catalogLoadStatus {
+  color: #506879;
+  margin: 0;
+}
+
+.admin-page .catalog-plan {
+  min-width: 0;
+  padding: 0;
+  border-radius: 18px;
+  overflow: hidden;
+}
+
+.admin-page .catalog-plan-hero {
+  position: relative;
+  isolation: isolate;
+  min-height: 140px;
+  display: flex;
+  flex-direction: column;
+  justify-content: end;
+  padding: 22px;
+  color: #fff;
+  background: linear-gradient(120deg,#123449,#1f637e);
+}
+
+.admin-page .catalog-plan-hero img {
+  position: absolute;
+  z-index: -2;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.admin-page .catalog-plan-hero.has-image::after {
+  position: absolute;
+  z-index: -1;
+  inset: 0;
+  content: '';
+  background: linear-gradient(15deg,#092534 6%,#092534d1 42%,#163d4077);
+}
+
+.admin-page .catalog-plan-hero p,
+.admin-page .catalog-plan-hero h2 {
+  margin: 4px 0 0;
+  color: #fff;
+  overflow-wrap: anywhere;
+}
+
+.admin-page .catalog-plan-hero p { font-size: 13px; }
+.admin-page .catalog-plan-hero h2 { font-size: 23px; line-height: 1.18; }
+.admin-page .catalog-plan-body { padding: 17px 21px 21px; }
+
+.admin-page .catalog-meta,
+.admin-page .catalog-actions,
+.admin-page .catalog-plan-dates {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.admin-page .catalog-meta { color: #415a6a; font-size: 12px; }
+.admin-page .catalog-status { padding: 3px 8px; border-radius: 20px; background: #edf1f3; font-weight: 700; }
+.admin-page .catalog-status[data-active=true] { background: #e8f5eb; color: #205439; }
+.admin-page .catalog-actions { margin: 14px 0; }
+.admin-page .catalog-plan-dates { justify-content: space-between; margin-top: 16px; }
+.admin-page .catalog-plan-dates h3 { margin: 0; font-size: 15px; }
+.admin-page .catalog-departure { border: 1px solid #d8e5ea; border-radius: 12px; margin-top: 8px; }
+.admin-page .catalog-departure summary {
+  cursor: pointer;
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  align-items: center;
+  padding: 11px;
+  font-size: 13px;
+}
+.admin-page .catalog-departure summary::after { content: '+'; font-weight: 700; }
+.admin-page .catalog-departure[open] summary::after { content: '−'; }
+.admin-page .catalog-departure summary small { display: block; color: #506879; }
+.admin-page .catalog-departure-status { color: #4b6271; text-align: right; margin-left: auto; }
+.admin-page .catalog-departure-body { padding: 0 11px 11px; }
+.admin-page .catalog-fares > div { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; padding: 7px 0; }
+.admin-page .catalog-empty { color: #4b6271; margin: 13px 0 0; }
+.admin-page .catalog-plan .secondary { min-height: 35px; padding: 6px 11px; }
+.admin-page .catalog-checkbox { display: flex; align-items: center; gap: 9px; }
+.admin-page .catalog-checkbox input { width: auto; }
+
+@media (max-width: 825px) {
+  .admin-page .brand-studio { grid-template-columns: 1fr; }
+}

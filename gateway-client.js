@@ -5,7 +5,7 @@
  const explicitDemo=location.protocol==='file:'||new URLSearchParams(location.search).get('demo')==='1';
  function connection(state,message){window.TT_REMOTE.state=state;document.documentElement.dataset.connection=state;const caption=document.querySelector('.composer-caption>button');if(caption)caption.textContent=message;window.dispatchEvent(new CustomEvent('tt:connection-state',{detail:{state,message}}));}
  const scopeKey=admin?'tt:admin-scope':'tt:remote-scope';
- const endpoint=path=>api+path+(admin?'?panel=1':'');
+ const endpoint=path=>api+path+(admin?(path.includes('?')?'&':'?')+'panel=1':'');
  const tokenKey='tt:app-session:'+(admin?'panel':'traveler');
  const tokenStore=admin?sessionStorage:localStorage;
  let appSession=api?tokenStore.getItem(tokenKey)||'':'';
@@ -21,8 +21,14 @@
   localStorage.removeItem(admin?'turismo-tropical:admin-remote-cursor:v1':'turismo-tropical:remote-cursor:v1');
   localStorage.removeItem(scopeKey);
  }
- async function request(url,payload){const response=await fetch(endpoint(url),{method:payload?'POST':'GET',credentials,headers:{...sessionHeaders(),...(payload?{'Content-Type':'application/json'}:{})},body:payload?JSON.stringify(payload):undefined,cache:'no-store',signal:AbortSignal.timeout(12000)});const result=await response.json();if(!response.ok||!result.ok)throw Object.assign(new Error(result.error?.message||'No fue posible conectar con la agencia.'),{code:result.error?.code});return result.data;}
+ async function request(url,payload,timeout=12000){const response=await fetch(endpoint(url),{method:payload?'POST':'GET',credentials,headers:{...sessionHeaders(),...(payload?{'Content-Type':'application/json'}:{})},body:payload?JSON.stringify(payload):undefined,cache:'no-store',signal:AbortSignal.timeout(timeout)});const result=await response.json();if(!response.ok||!result.ok)throw Object.assign(new Error(result.error?.message||'No fue posible conectar con la agencia.'),{code:result.error?.code});return result.data;}
+ function applyBrand(brand){
+  if(!brand||JSON.stringify(TT.read().brand)===JSON.stringify(brand))return;
+  TT.update(data=>{data.brand=brand;},{remote:true});
+  TT.applyBrand();
+ }
  function displayEvent(type,detail) {
+  if(type==='brand.updated')applyBrand(detail.brand);
   if (type === 'update') TT.sync.applyUpdates(detail.updates || []);
   if (type === 'chat.delta') window.dispatchEvent(new CustomEvent('tt:chat-delta',{detail}));
   if (type === 'chat.preview') window.dispatchEvent(new CustomEvent('tt:chat-preview',{detail}));
@@ -63,7 +69,7 @@
   if(appSession){events=streamWithSession();return;}
   if (!window.EventSource || location.hostname.endsWith('.trycloudflare.com')) return;
   events = new EventSource(endpoint('/api/events'),{withCredentials:true});
-  for (const type of ['update','chat.delta','chat.preview','chat.failed','booking.confirmed','request.created','booking.change_requested']) {
+  for (const type of ['update','brand.updated','chat.delta','chat.preview','chat.failed','booking.confirmed','request.created','booking.change_requested']) {
    events.addEventListener(type,event=>{
     try { displayEvent(type,JSON.parse(event.data)); }
     catch { TT.sync.pollNow(); }
@@ -76,6 +82,7 @@
   const oldScope=localStorage.getItem(scopeKey);
   if(oldScope!==data.session_scope){TT.sync.configure({enabled:false});clearScope();const value=TT.seed();for(const name of ['prospects','requests','customers','conversations','bookings','team'])value[name]=[];delete value.clientSession;TT.write(value);localStorage.setItem(scopeKey,data.session_scope);}
   TT.sync.applyUpdates(data.updates||[]);
+  applyBrand(data.brand);
   if(!admin){TT.update(value=>{value.clientSession=value.clientSession||{id:'cloud-'+data.session_scope,threads:{}};for(const r of value.conversations||[])if(r.section)value.clientSession.threads[r.section]=r.id;},{remote:true});window.dispatchEvent(new CustomEvent('tt:external-change'));}
   TT.sync.configure({enabled:true,credentials,workflowUrl:new URL(endpoint('/api/gateway'),location.href).href,pollIntervalMs:admin?5000:15000,requestTimeoutMs:40000});live();connection('connected','Conectado con Tropi IA');
   if(admin){window.TTAccount?.setSetup?.(data.ownerSetup);window.TTAdmin?.setAuth(data.role==='admin'&&!window.TTAccount?.resetting);if(data.role==='admin'){window.TTAdmin?.refresh();window.TTNotifications?.configure({gatewayUrl:endpoint('/api/gateway'),getHeaders:sessionHeaders,vapidPublicKey:data.vapidPublicKey,credentials});}}
@@ -92,6 +99,13 @@
    TT.sync.configure({enabled:false});
    current=null;
    window.TTAdmin?.setAuth(false);
+ };
+ window.TT_REMOTE.readCatalog=(refresh=false)=>request('/api/admin/catalog'+(refresh?'?actualizar=1':''),null,45000);
+ window.TT_REMOTE.saveCatalog=fields=>request('/api/admin/catalog',fields,45000);
+ window.TT_REMOTE.saveBrand=async(fields)=>{
+  const {brand}=await request('/api/admin/brand',fields);
+  applyBrand(brand);
+  return brand;
  };
  window.addEventListener('tt:gateway-events',e=>{for(const item of e.detail||[])displayEvent(item.type,item.detail);});
  window.addEventListener('tt:open-booking',event=>{if(!admin||current?.role!=='admin')return;const b=(TT.read().bookings||[]).find(r=>r.id===event.detail?.booking_id);if(!b){TT.toast('El detalle aún se está sincronizando. Inténtalo en unos segundos.','info');return;}const esc=TT.esc;const total=new Intl.NumberFormat('es-CO',{style:'currency',currency:b.currency||'COP'}).format(Number(b.total_minor||0)/100);const request=event.detail?.changeRequest;const contact=(TT.read().customers||[]).find(c=>c.id===b.customer_id);const labels={cancel:'cancelar',reschedule:'reprogramar',modify:'modificar'};const followup=request?`<section class="info-card"><strong>El cliente solicita ${esc(labels[request.action]||'modificar')} esta reserva</strong><p>Referencia ${esc(request.reference||b.reference||b.id)}. La solicitud está pendiente: no se ha aplicado ningún cambio. Ponte en contacto con el cliente.</p>${contact?`<p><strong>${esc(contact.name||'Cliente')}</strong><br>${esc(contact.email||'Sin correo')} · ${esc(contact.phone||'Sin teléfono')}</p>`:''}</section>`:'';TT.modal('Reserva '+TT.reference(b),`${followup}<dl class="details-grid"><div><dt>Destino</dt><dd>${esc(b.destination||'Por revisar')}</dd></div><div><dt>Estado</dt><dd>${esc(b.status==='confirmed'?'Confirmada internamente':b.status)}</dd></div><div><dt>Salida</dt><dd>${esc(b.departure_date||'')} · ${esc(b.origin||'')}</dd></div><div><dt>Viajeros</dt><dd>${esc(b.travelers||'')}</dd></div><div><dt>Total</dt><dd>${esc(total)}</dd></div><div><dt>Referencia</dt><dd>${esc(TT.reference(b))}</dd></div></dl><p class="form-note">El pago y la emisión con proveedores se gestionan por separado.</p><div class="modal-actions"><button class="text-link" type="button" data-archive-collection="bookings" data-archive-id="${esc(b.id)}">${TT.icon('trash')} Retirar reserva</button></div>`);});

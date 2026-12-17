@@ -58,7 +58,7 @@ function createAdminAssistant({store,api,config,fetchWorkflow,contexts,onChange}
  async function ask(session,message){
   if(typeof message!=='string'||!message.trim()||message.length>1700)fail('INVALID_MESSAGE','Escribe una solicitud de hasta 1700 caracteres.');
   if(active.has(session))fail('IN_PROGRESS','Todavía estoy revisando tu solicitud.',409);
-  if(!config().adminKey)fail('ADMIN_CONNECTION','La conexión privada con Google Sheets aún está pendiente.',503);
+  if(!config().adminKey)fail('ADMIN_CONNECTION','El catálogo no está disponible en este momento.',503);
   const ticket=randomUUID();
   const url=new URL(config().n8nUrl);
   url.pathname='/webhook/turismo-tropical-stream-v1';
@@ -125,7 +125,7 @@ function createAdminAssistant({store,api,config,fetchWorkflow,contexts,onChange}
   if(plan.result)return plan.result;
   try{
    const result=await command(plan.action,plan.payload,'admin-apply-'+plan.id);
-   const receipt={message:'Cambio guardado en Google Sheets.',committed:true};
+   const receipt={message:'Cambio guardado en la agencia.',committed:true};
    if(store.get(key)?.id===id)store.set(key,{...plan,result:receipt});
    onChange?.(plan,result.data);
    return receipt;

@@ -58,7 +58,7 @@ class Controller{
  async api(action,payload,operationId,role='workflow'){
   const cfg=this.config(),key=role==='admin'?cfg.adminKey:cfg.hmacKey;
   if(!key&&!this.backendCall)throw new GatewayError('BACKEND_KEY_MISSING',role==='admin'?'Falta la clave privada de administración del backend.':'La conexión con la agencia necesita completar su clave privada.',false,503);
-  const persist=!['records.list','availability.search'].includes(action);
+  const persist=!['records.list','availability.search','catalog.admin'].includes(action);
   const prior=persist&&this.store.get('api-result:'+operationId);if(prior)return prior;
   const immutableKey='cmd:'+operationId;
   let command=persist&&this.store.get(immutableKey);
@@ -131,8 +131,8 @@ class Controller{
   if(this.store.emit(owner,'update',{updates:[update]},dedupe))this.onEvent(owner,'update',{updates:[update]});
   if(!this.store.get('admin:hidden:'+collection+':'+record.id)&&this.store.emit('__owners__','update',{updates:[update]},'owners:'+dedupe,true))this.onEvent('__owners__','update',{updates:[update]});
   if (newRequest && !saved.bookingId && ['Nueva', 'En gestión'].includes(saved.status)) {
-   const request = { id: saved.id, date: saved.date || '', destination: saved.destination || '', version: 1 };
-   this.notifyOwners('request.created', { committed: true, source: 'backend', request }, 'request.created:' + saved.id);
+   const request = { id: saved.id, date: saved.date || '', destination: saved.destination || '', travelers:saved.travelers, version: 1 };
+   this.notifyOwners('request.created', { committed: true, source: 'backend', request, occurred_at:now() }, 'request.created:' + saved.id);
   }
   return update;
  }

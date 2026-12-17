@@ -342,8 +342,10 @@ const base = process.env.TEST_URL || 'http://127.0.0.1:4173';
       await page.evaluate(() => TT.read().requests.find((r) => r.id === 'remote-record').notes),
       'Conflicting edit',
     );
-    assert((await page.locator('#syncStatus').textContent()).includes('revisión'));
-    console.log('PASS A version conflict remains visible for review without falsely marking it saved');
+    assert.equal(await page.evaluate(()=>TT.sync.getStatus().queue[0].errorCode),'VERSION_CONFLICT');
+    assert.equal(await page.locator('#syncStatus').count(),0);
+    assert.equal(await page.getByText('Un cambio necesita revisión.',{exact:false}).count(),0);
+    console.log('PASS A version conflict remains in the internal queue without showing technical status in the panel');
     assert.deepEqual(errors, []);
     await context.close();
     console.log('\n10 synchronization journeys passed with a mocked authenticated gateway.');

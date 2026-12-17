@@ -1516,6 +1516,7 @@ const TT_READ_ACTIONS_ = [
   'system.health',
   'settings.get',
   'catalog.get',
+  'catalog.admin',
   'availability.search',
   'availability.get',
   'dashboard.get',
@@ -1547,6 +1548,7 @@ const TT_WRITE_ACTIONS_ = [
   'payments.void',
   'documents.upsert',
   'catalog.upsert',
+  'catalog.manage',
   'settings.patch',
   'records.archive',
   'records.hide',
@@ -1637,12 +1639,16 @@ function ttReadAction_(ctx, p) {
           .page('destinations', 0, 100)
           .filter(function (d) {
             return d.active && !d.deleted && r.find('trips', 'destination_id', d.id).some(function (trip) {
-              return trip.active && !trip.deleted && ttCommercialPackage_(trip.id) && (sandbox || !trip.demo);
+              return trip.active && !trip.deleted && ttCommercialPackage_(trip) && (sandbox || !trip.demo);
             });
           })
           .map(ttPublicRecord_),
       };
     }
+    case 'catalog.admin':
+      ttRequireAdmin_(ctx);
+      ttKeys_(p,[]);
+      return ttAdminCatalog_(ctx.repo);
     case 'dashboard.get':
       return ttDashboard_(ctx);
     case 'availability.search':
@@ -1855,6 +1861,9 @@ function ttWriteAction_(ctx, p) {
     case 'catalog.upsert':
       ttRequireAdmin_(ctx);
       return ttSaveCatalog_(ctx, p);
+    case 'catalog.manage':
+      ttRequireAdmin_(ctx);
+      return ttManageCatalog_(ctx,p);
     case 'settings.patch':
       ttRequireAdmin_(ctx);
       return ttPatchSettings_(ctx, p);
@@ -2476,8 +2485,77 @@ function ttSeedAgencyExamples_(repo) {
   });
 }
 
-function ttCommercialPackage_(id) {
-  return TT_COMMERCIAL_DEMOS_.some(function (item) { return item[0] === id; });
+function ttCommercialPackage_(trip) {
+  return !trip.demo || /^PLAN-[a-z0-9-]+$/i.test(trip.id) || TT_COMMERCIAL_DEMOS_.some(function (item) { return item[0] === trip.id; });
+}
+function ttCatalogRows_(repo,entity) {
+  const rows=[],size=TT_BACKEND_.scanPage,last=repo.lastRow(entity)-1;
+  for(let cursor=0;cursor<last;cursor+=size) {
+    repo.page(entity,cursor,size).forEach(function (row) { if(row.id&&!row.deleted)rows.push(row); });
+  }
+  return rows;
+}
+function ttAdminCatalog_(repo) {
+  const destinations=new Map(ttCatalogRows_(repo,'destinations').map(function (row) { return [row.id,ttPublicRecord_(row)]; }));
+  const policies=new Map(ttCatalogRows_(repo,'policies').map(function (row) { return [row.id,ttPublicRecord_(row)]; }));
+  const groupedFares=new Map();
+  ttCatalogRows_(repo,'fares').forEach(function (fare) {
+    if(!groupedFares.has(fare.departure_id))groupedFares.set(fare.departure_id,[]);
+    groupedFares.get(fare.departure_id).push(ttPublicRecord_(fare));
+  });
+  const departures=new Map();
+  ttCatalogRows_(repo,'departures').sort(function (a,b) {
+    return String(a.departure_date).localeCompare(String(b.departure_date));
+  }).forEach(function (row) {
+    if(!departures.has(row.trip_id))departures.set(row.trip_id,[]);
+    departures.get(row.trip_id).push({departure:ttPublicRecord_(row),fares:groupedFares.get(row.id)||[]});
+  });
+  return {destinations:Array.from(destinations.values()),packages:ttCatalogRows_(repo,'trips').map(function (trip) {
+    return {trip:ttPublicRecord_(trip),destination:destinations.get(trip.destination_id)||null,
+      policy:policies.get(trip.policy_id)||null,departures:departures.get(trip.id)||[]};
+  })};
+}
+
+function ttManageCatalog_(ctx,p) {
+  ttKeys_(p,['entity','record','expected_version','copy_from']);
+  const entity=ttEnum_(p.entity,['trips','destinations','policies','departures','fares'],'entity',true);
+  ttAssertPlain_(p.record,'record');
+  const input=p.record;
+  const id=ttId_(input.id,'id',true);
+  const save=function (kind,record,version) {
+    ttSaveCatalog_(ctx,{entity:kind,record:record,expected_version:version});
+    return ttPublicRecord_(ctx.tx.require(kind,record.id));
+  };
+  if(!p.copy_from) return {entity:entity,record:save(entity,input,p.expected_version)};
+  const source=ctx.tx.require(entity,ttId_(p.copy_from,'copy_from',true));
+  if(ctx.tx.get(entity,id))ttFail_('ID_EXISTS','Ya existe un registro con esta referencia.',409,false);
+  const copy=function (row) {
+    return Object.fromEntries(Object.entries(ttPublicRecord_(row)).filter(function (pair) {
+      return TT_COMMON_.indexOf(pair[0])<0&&pair[1]!=='';
+    }));
+  };
+  if(entity==='trips'){
+    if(!/^PLAN-[a-z0-9-]+$/i.test(id))ttFail_('INVALID_ID','Referencia de plan inválida.',400,false);
+    const place=ctx.tx.require('destinations',source.destination_id);
+    const policy=ctx.tx.require('policies',source.policy_id);
+    const destination=save('destinations',Object.assign(copy(place),{id:'DEST-'+id}));
+    const terms=save('policies',Object.assign(copy(policy),{id:'COND-'+id}));
+    const trip=save(entity,Object.assign(copy(source),input,{id:id,destination_id:destination.id,policy_id:terms.id,active:false}));
+    return {entity:entity,package:{trip:trip,destination:destination,policy:terms,departures:[]}};
+  }
+  if(entity==='departures'){
+    const trip=ctx.tx.require('trips',ttId_(input.trip_id||source.trip_id,'trip_id',true));
+    const original=copy(source);
+    ['seats_held','seats_reserved','sales_close_at'].forEach(function (key) {delete original[key];});
+    const departure=save(entity,Object.assign(original,input,{id:id,trip_id:trip.id,demo:!!trip.demo}));
+    const fares=ctx.tx.find('fares','departure_id',source.id).filter(function (fare) { return fare.active; }).map(function (fare) {
+      const rate=copy(fare);
+      delete rate.valid_until;
+      return save('fares',Object.assign(rate,{id:id+'-'+fare.code,departure_id:id,demo:departure.demo}));
+    });
+    return {entity:entity,departure:{departure:departure,fares:fares}};
+  }
+  ttFail_('INVALID_CONTEXT','Solo se pueden duplicar planes y salidas.',400,false);
 }
 
 function ttConfig_(repo, id, fallback) {
@@ -2562,13 +2640,11 @@ function ttSearchAvailability_(ctx, p) {
     origin = fold(ttString_(p.origin, 'origin', 0, 150, false));
   if (from && to && to < from) ttFail_('VALIDATION_ERROR', 'Rango de fechas no válido.', 400, false);
   const departures = [];
-  const trips = new Map(ctx.repo.page('trips', 0, 100).map(function (trip) { return [trip.id, trip]; }));
   const destinations = new Map(ctx.repo.page('destinations', 0, 100).map(function (item) {
     return [item.id, item];
   }));
-  TT_COMMERCIAL_DEMOS_.forEach(function (item) {
-    const trip = trips.get(item[0]) || ctx.repo.get('trips', item[0]);
-    if (!trip || trip.deleted || !trip.active || (section && trip.section !== section)) return;
+  ttCatalogRows_(ctx.repo,'trips').forEach(function (trip) {
+    if (!trip.active || !ttCommercialPackage_(trip) || (section && trip.section !== section)) return;
     const place = destinations.get(trip.destination_id) || ctx.repo.get('destinations', trip.destination_id);
     const name = place ? place.name : '';
     if (destination && !fold(trip.name).includes(destination) && !fold(name).includes(destination)) return;

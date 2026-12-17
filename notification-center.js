@@ -19,6 +19,9 @@
     typeof BroadcastChannel === 'function' ? new BroadcastChannel('tt-owner-notifications') : null;
   const state = {};
   let audio=null;
+  let audioUntil=0;
+  let audioMuted=false;
+  try{audioMuted=localStorage.getItem('tt:office-audio')==='muted';}catch{}
   function enableSound(){
     const Audio=window.AudioContext||window.webkitAudioContext;
     if(!Audio)return;
@@ -27,22 +30,36 @@
       if(audio.state==='suspended')audio.resume().catch(()=>{});
     }catch{}
   }
-  function playBookingSound(){
+  function playBookingSound(message){
     if(audio?.state!=='running')return;
-    const start=audio.currentTime;
-    [523.25,659.25,783.99].forEach((frequency,index)=>{
-      const at=start+index*0.085,tone=audio.createOscillator(),volume=audio.createGain();
-      tone.type='sine';
-      tone.frequency.setValueAtTime(frequency,at);
-      volume.gain.setValueAtTime(0.001,at);
-      volume.gain.exponentialRampToValueAtTime(0.10,at+0.025);
-      volume.gain.exponentialRampToValueAtTime(0.001,at+0.22);
-      tone.connect(volume);volume.connect(audio.destination);
-      tone.start(at);tone.stop(at+0.23);
-      tone.onended=()=>{tone.disconnect();volume.disconnect();};
+    const start=Math.max(audio.currentTime,audioUntil);
+    audioUntil=start+2.8;
+    [0,1.12,2.24].forEach(offset=>{
+      [523.25,659.25,783.99].forEach((frequency,index)=>{
+        const at=start+offset+index*0.11,tone=audio.createOscillator(),volume=audio.createGain();
+        tone.type='sine';
+        tone.frequency.setValueAtTime(frequency,at);
+        volume.gain.setValueAtTime(0.001,at);
+        volume.gain.exponentialRampToValueAtTime(offset===0?0.25:0.15,at+0.02);
+        volume.gain.exponentialRampToValueAtTime(0.001,at+0.19);
+        tone.connect(volume);volume.connect(audio.destination);
+        tone.start(at);tone.stop(at+0.20);
+        tone.onended=()=>{tone.disconnect();volume.disconnect();};
+      });
     });
+    if(!message||!window.SpeechSynthesisUtterance||!window.speechSynthesis)return;
+    try{
+      const voices=speechSynthesis.getVoices?.()||[];
+      const voice=voices.find(v=>v.lang.toLowerCase()==='es-co')||voices.find(v=>/^es[-_](mx|us|419)$/i.test(v.lang))||
+        voices.find(v=>/^es\b/i.test(v.lang));
+      const spoken=new SpeechSynthesisUtterance(message);
+      if(voice)spoken.voice=voice;
+      spoken.lang=voice?.lang||'es-CO';spoken.volume=1;spoken.rate=0.94;
+      speechSynthesis.speak(spoken);
+    }catch{}
   }
   document.addEventListener('click',enableSound,{capture:true,passive:true});
+  document.addEventListener('keydown',enableSound,{capture:true,passive:true});
   const icon = (name) => window.TT?.icon?.(name) || '';
   const escape = (value) =>
     window.TT?.esc?.(value) ||
@@ -147,13 +164,37 @@
       return true;
     }
   }
+  async function claimAudio(notice){
+    if(!audio||audio.state!=='running'||audioMuted)return false;
+    try{
+      const connection=await db();
+      return await new Promise((resolve,reject)=>{
+        let claimed=false;
+        const tx=connection.transaction('events','readwrite'),events=tx.objectStore('events'),request=events.get(notice.key);
+        request.onsuccess=()=>{
+          const existing=request.result||notice;
+          if(!existing.audioPlayed){events.put({...existing,audioPlayed:true});claimed=true;}
+        };
+        tx.oncomplete=()=>{connection.close();resolve(claimed);};
+        tx.onerror=()=>{connection.close();reject(tx.error);};
+      });
+    }catch{
+      const existing=fallbackInbox.get(notice.key)||notice;
+      if(existing.audioPlayed)return false;
+      fallbackInbox.set(notice.key,{...existing,audioPlayed:true});
+      return true;
+    }
+  }
   async function markRead() {
     try {
       const store = await db();
       await new Promise((resolve, reject) => {
         const tx = store.transaction('events', 'readwrite'),
           events = tx.objectStore('events');
-        records.forEach((record) => events.put({ ...record, read: true }));
+        records.forEach((record) => {
+          const request=events.get(record.key);
+          request.onsuccess=()=>{if(request.result)events.put({...request.result,read:true});};
+        });
         tx.oncomplete = () => {
           store.close();
           resolve();
@@ -175,7 +216,7 @@
       if (typeof id !== 'string' || !id || detail.request.version !== 1) return null;
       return {
         key: 'request.created:' + id, requestId:id, reference:window.TT?.reference?.(id)||id, version:1,
-        destination:[destination,date].filter(Boolean).join(' · '),
+        destination:String(destination||''), departureDate:date, travelers:detail.request.travelers,
         createdAt:new Date().toISOString(), read:false, systemShown:false,
       };
     }
@@ -210,27 +251,35 @@
       reference: String(b.reference || b.id).slice(0, 100),
       version: Number(b.version),
       destination: String(b.destination || '').slice(0, 160),
+      departureDate:b.departure_date,
+      travelers:b.travelers,
       createdAt: new Date().toISOString(),
       read: false,
       systemShown: false,
     };
   }
-  async function receive(detail) {
+  async function receive(detail,fromDevice=false) {
     const notice = noticeFrom(detail);
     if (!notice) return { accepted: false };
     const inserted = await remember(notice);
     await readInbox();
-    if (!inserted) return { accepted: true, duplicate: true };
     const changeLabels={cancel:'cancelar',reschedule:'reprogramar',modify:'modificar'};
     const title = notice.changeRequestId ? `Solicitud para ${changeLabels[notice.changeAction]||'modificar'} una reserva` : notice.requestId ? 'Nueva solicitud de viaje' : 'Nueva reserva confirmada';
+    const age=Date.now()-Date.parse(detail.occurred_at||'');
+    if(!document.getElementById('adminShell')?.hidden&&!notice.changeRequestId&&age>=-5000&&age<120000&&await claimAudio(notice)){
+      const date=/^\d{4}-\d{2}-\d{2}$/.test(notice.departureDate||'')?new Date(notice.departureDate):null;
+      const day=date&&Number.isFinite(+date)?' Salida el '+new Intl.DateTimeFormat('es-CO',{day:'numeric',month:'long',timeZone:'UTC'}).format(date)+'.':'';
+      const group=Number.isSafeInteger(Number(notice.travelers))&&notice.travelers>0?` ${notice.travelers} ${Number(notice.travelers)===1?'viajero':'viajeros'}.`:'';
+      const reference=notice.bookingId?` Referencia ${notice.reference.split('-').join(' ')}.`:'';
+      playBookingSound(`${title}.${notice.destination?' Destino '+notice.destination+'.':''}${day}${group}${reference} Los detalles están disponibles en el panel de la agencia.`);
+    }
+    if (!inserted) return { accepted: true, duplicate: true };
     const announcement = document.getElementById('notificationLiveAnnouncement');
     if (announcement) announcement.textContent = `${title}, referencia ${notice.reference}.`;
     if (!document.getElementById('adminShell')?.hidden)
       toast(`${title} · ${notice.reference}`, 'success');
-    if(!document.getElementById('adminShell')?.hidden&&notice.bookingId&&!notice.changeRequestId&&
-      detail.occurred_at&&Date.now()-Date.parse(detail.occurred_at)<30000)playBookingSound();
     channel?.postMessage({ type: 'refresh' });
-    if (preferences.enabled && readPermission() === 'granted') {
+    if (!fromDevice&&preferences.enabled && readPermission() === 'granted') {
       const sw = await getRegistration();
       sw?.active?.postMessage({
         type: 'TT_SHOW_BOOKING_NOTIFICATION',
@@ -417,6 +466,7 @@
       subscribed: pushRegistered,
       backgroundConfigured: !!config.gatewayUrl && !!config.vapidPublicKey,
       unread: records.filter((r) => !r.read).length,
+      unreadRequests:records.filter(r=>r.requestId&&!r.read).map(r=>r.requestId),
       error: lastError,
     };
   }
@@ -438,6 +488,7 @@
       if (count) navigator.setAppBadge?.(count)?.catch?.(() => {});
       else navigator.clearAppBadge?.()?.catch?.(() => {});
     } catch {}
+    window.dispatchEvent(new CustomEvent('tt:request-unread',{detail:stateSnapshot().unreadRequests}));
   }
   function render() {
     const shell = document.getElementById('adminShell');
@@ -476,8 +527,8 @@
       copy = pushRegistered
         ? 'Este dispositivo puede recibir avisos de solicitudes y reservas en segundo plano.'
         : config.gatewayUrl && config.vapidPublicKey
-          ? 'Completa el registro de este dispositivo para recibir avisos en segundo plano.'
-          : 'Recibirás avisos verificados mientras la agencia esté abierta. La recepción en segundo plano espera la conexión del servicio.';
+          ? 'Completa la activación para recibir avisos en segundo plano.'
+          : 'Recibirás avisos mientras la agencia esté abierta.';
       action =
         (config.gatewayUrl && config.vapidPublicKey && !pushRegistered
           ? '<button class="primary" id="enableNotifications">Completar activación</button>'
@@ -490,14 +541,19 @@
         : 'Activa los avisos de este dispositivo para enterarte de las solicitudes y reservas confirmadas.';
       action = '<button class="primary" id="enableNotifications">Activar notificaciones</button>';
     }
-    bar.innerHTML = `${icon('bell')}<div class="notification-permission-copy"><strong>${escape(title)}</strong><p>${escape(lastError || copy)}</p></div><div class="notification-permission-actions">${action}<button class="text-link" id="testBookingSound">Probar sonido</button>${window.TTPWA?.canInstall ? '<button class="secondary" id="installAgencyApp">Instalar app</button>' : ''}</div>`;
+    bar.innerHTML = `${icon('bell')}<div class="notification-permission-copy"><strong>${escape(title)}</strong><p>${escape(lastError || copy)}</p></div><div class="notification-permission-actions">${action}<button class="text-link" id="testBookingSound">Probar sonido</button><button class="text-link" id="toggleOfficeSound">${audioMuted?'Activar voz y sonido':'Silenciar voz y sonido'}</button>${window.TTPWA?.canInstall ? '<button class="secondary" id="installAgencyApp">Instalar app</button>' : ''}</div>`;
     bar.querySelectorAll('button').forEach((button) => (button.disabled = busy));
     document.getElementById('enableNotifications')?.addEventListener('click', enable);
     document.getElementById('disableNotifications')?.addEventListener('click', disable);
     document.getElementById('notificationHelp')?.addEventListener('click', showHelp);
     document.getElementById('testBookingSound')?.addEventListener('click',async()=>{
       enableSound();
-      try{if(audio?.state==='suspended')await audio.resume();playBookingSound();}catch{}
+      try{if(audio?.state==='suspended')await audio.resume();playBookingSound('Prueba de aviso de Turismo Tropical. Las nuevas solicitudes y reservas se anunciarán en este equipo.');}catch{}
+    });
+    document.getElementById('toggleOfficeSound')?.addEventListener('click',()=>{
+      audioMuted=!audioMuted;
+      try{localStorage.setItem('tt:office-audio',audioMuted?'muted':'active');}catch{}
+      render();
     });
     document.getElementById('installAgencyApp')?.addEventListener('click', () => window.TTPWA.install());
     renderBadge();
@@ -654,10 +710,7 @@
   });
   navigator.serviceWorker?.addEventListener('message', async (event) => {
     if (event.data?.type === 'TT_NOTIFICATION_RECEIVED') {
-      const notice = noticeFrom(event.data);
-      if (notice) await remember(notice);
-      await readInbox();
-      channel?.postMessage({ type: 'refresh' });
+      await receive(event.data,true);
     } else if (event.data?.type === 'TT_OPEN_NOTIFICATION') {
       location.hash = 'requests';
       if (event.data.request_id) {

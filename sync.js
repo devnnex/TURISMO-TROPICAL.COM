@@ -75,7 +75,7 @@
       if (!storageWarning) {
         storageWarning = true;
         TT.toast(
-          'No hay espacio para guardar la cola de sincronización. Conserva esta pestaña abierta hasta recibir confirmación.',
+          'Este dispositivo tiene poco espacio. Mantén esta pantalla abierta para completar el guardado.',
           'info',
         );
       }
@@ -93,11 +93,18 @@
         detail: { enabled: enabled(), pending, failed, online: navigator.onLine },
       }),
     );
-    renderStatus();
   }
   function enqueue(intent,rollback) {
     if (!enabled()) return null;
     queue = loadQueue();
+    if(panel&&intent.type==='record.patch'){
+      for(const item of queue.filter(item=>item.status==='failed'&&item.intent.type==='record.patch'&&
+          item.intent.collection===intent.collection&&item.intent.id===intent.id)){
+        try{localStorage.removeItem(queueKey+item.id);}catch{}
+        volatileQueue.delete(item.id);
+      }
+      queue=loadQueue();
+    }
     lastOrder = Math.max(Date.now() * 1000, lastOrder + 1, ...queue.map((q) => (q.order || 0) + 1));
     const entry = {
       id: TT.id('mutation'),
@@ -121,7 +128,7 @@
       );
     }
     if (queue.length >= 500) {
-      TT.toast('La cola de cambios está llena. Revisa la conexión antes de continuar.', 'info');
+      TT.toast('No pudimos guardar más cambios. Vuelve a conectarte para continuar.', 'info');
       return null;
     }
     queue.push(entry);
@@ -233,7 +240,7 @@
           'TIMEOUT',
         );
       if (error instanceof TypeError)
-        throw transientError('Sin conexión con el workflow. Tus cambios permanecen pendientes.');
+        throw transientError('La conexión se interrumpió.');
       throw error;
     } finally {
       clearTimeout(timeout);
@@ -304,8 +311,14 @@
     }
     // Reload inside the cross-tab lock. Stable IDs also protect against a crash after commit.
     queue = loadQueue();
-    const item = queue[0];
-    if (!item || item.status === 'failed') {
+    const blocked=new Set();
+    const item=queue.find(entry=>{
+      const {intent}=entry;
+      const scope=intent.conversation_id?'conversations:'+intent.conversation_id:(intent.collection||intent.type)+':'+(intent.id||'');
+      if(entry.status==='failed'){blocked.add(scope);return false;}
+      return !blocked.has(scope);
+    });
+    if (!item) {
       emit();
       return;
     }
@@ -327,7 +340,7 @@
       const response = await transport('sync.push', item.wire, item.id);
       if (response.committed !== true)
         throw transientError(
-          'El workflow recibió el cambio, pero todavía no confirmó su guardado.',
+          'El cambio todavía no se ha guardado.',
           'AWAITING_COMMIT',
         );
       if (item.intent.type === 'chat.reply.request' && !response.reply) {
@@ -391,11 +404,6 @@
           },{remote:true});
           window.dispatchEvent(new Event('tt:external-change'));
         }
-        if (pending.status === 'failed')
-          TT.toast(
-            panel?error.message:'Un cambio necesita revisión. Puedes reintentarlo desde el estado de sincronización.',
-            'info',
-          );
       }
       window.dispatchEvent(
         new CustomEvent('tt:chat-error', {
@@ -529,47 +537,6 @@
     });
     emit();
     schedule(10);
-  }
-  function renderStatus() {
-    let el = document.getElementById('syncStatus');
-    if (!enabled() || !queue.length) {
-      el?.remove();
-      return;
-    }
-    if (!el) {
-      el = document.createElement('button');
-      el.id = 'syncStatus';
-      el.type = 'button';
-      el.className = 'sync-status';
-      el.setAttribute('aria-live', 'polite');
-      el.onclick = showQueue;
-      document.body.append(el);
-    }
-    const failures = queue.filter((q) => q.status === 'failed').length;
-    el.dataset.state = failures ? 'error' : queue.length ? 'pending' : 'saved';
-    el.textContent = failures
-      ? `${failures} cambio(s) requieren revisión`
-      : `${navigator.onLine ? 'Guardando' : 'Sin conexión'} · ${queue.length} pendiente(s)`;
-  }
-  function showQueue() {
-    TT.modal(
-      'Estado de tus cambios',
-      queue.length
-        ? `<p class="modal-copy">Los cambios ya se ven en pantalla. Solo se marcan sincronizados después de que el workflow confirme su guardado.</p><div class="request-list">${queue
-            .slice(0, 30)
-            .map(
-              (q) =>
-                `<article class="request-card"><strong>${TT.esc(q.intent.type)}</strong><p>${TT.esc(q.status === 'failed' ? 'Requiere revisión' : q.status === 'retrying' ? 'Reintentando' : 'Pendiente')} · Intento ${q.attempts}</p>${q.error ? `<p>${TT.esc(q.error)}</p>` : ''}</article>`,
-            )
-            .join(
-              '',
-            )}</div><div class="modal-actions"><button class="primary" id="retrySync">Reintentar cambios</button></div>`
-        : '<p class="modal-copy">Todos los cambios enviados han recibido confirmación del workflow.</p>',
-    );
-    document.getElementById('retrySync')?.addEventListener('click', () => {
-      TT.closeModal();
-      retry();
-    });
   }
   function configure(next) {
     const candidate = { ...config, ...next };

@@ -1,6 +1,6 @@
 /* Cache app assets only. Never cache API responses, credentials or private records. */
 'use strict';
-const TT_CACHE = 'turismo-tropical-shell-v19';
+const TT_CACHE = 'turismo-tropical-shell-v20';
 const TT_SCOPE = self.registration.scope;
 const TT_ASSETS = [
   'index.html',
@@ -12,6 +12,9 @@ const TT_ASSETS = [
   'chat-experience.js',
   'chat-experience.css',
   'admin.js',
+  'admin-catalog.js',
+  'admin-brand.js',
+  'admin-workspace.css',
   'admin-assistant.js',
   'admin-account.js',
   'gateway-client.js',
@@ -237,7 +240,7 @@ async function ttDisplayBooking(value) {
     client.postMessage({
       type: 'TT_NOTIFICATION_RECEIVED',
       key: notice.key,
-      request: notice.requestId ? {id:notice.requestId,version:1} : undefined,
+      request: notice.requestId ? value.request : undefined,
       change_request: notice.changeRequestId ? {id:notice.changeRequestId,action:notice.changeAction,booking_id:notice.bookingId,reference:notice.reference==='Sin referencia'?'':notice.reference,conversation_id:notice.conversationId,verified:notice.verified} : undefined,
       booking: notice.requestId ? undefined : {
         id: notice.bookingId,
@@ -245,9 +248,12 @@ async function ttDisplayBooking(value) {
         status: 'confirmed',
         version: notice.version,
         destination: notice.destination,
+          departure_date:value.booking?.departure_date,
+          travelers:value.booking?.travelers,
       },
       committed: true,
       source: 'backend',
+      occurred_at:value.occurred_at,
     }),
   );
   if (!(await ttPreferenceEnabled())) return false;

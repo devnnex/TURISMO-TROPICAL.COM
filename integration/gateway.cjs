@@ -4,6 +4,7 @@ const {Store}=require('./store.cjs');const {runAgentJob}=require('./job-runner.c
 const {createAccount}=require('./account.cjs');
 const {createAdminAssistant}=require('./admin-assistant.cjs');
 const {createAdminRecords}=require('./admin-records.cjs');
+const {createAdminCatalog}=require('./admin-catalog.cjs');
 const {planAdvice,runAdvice,recoveryAdvice}=require('./advice.cjs');
 const sections=['inspiration','national','international','getaways','flights','bookings'];
 const parseEnv=file=>{try{return Object.fromEntries(fs.readFileSync(file,'utf8').split(/\r?\n/).filter(s=>/^\s*[A-Z][A-Z0-9_]*\s*=/.test(s)).map(s=>{const i=s.indexOf('=');return[s.slice(0,i).trim(),s.slice(i+1).trim().replace(/^(['"])(.*)\1$/,'$2')];}));}catch{return {};}};
@@ -11,6 +12,22 @@ const json=(res,status,data)=>{res.writeHead(status,{'Content-Type':'application
 async function body(req){let bytes=0,chunks=[];for await(const c of req){bytes+=c.length;if(bytes>250000)throw new GatewayError('PAYLOAD_TOO_LARGE','La petición es demasiado grande.',false,413);chunks.push(c);}try{const value=JSON.parse(Buffer.concat(chunks).toString('utf8'));if(!value||typeof value!=='object'||Array.isArray(value))throw Error();return value;}catch{throw new GatewayError('INVALID_JSON','Se requiere un objeto JSON válido.');}}
 async function rawBody(req,maxBytes=3_000_000){let bytes=0,chunks=[];for await(const c of req){bytes+=c.length;if(bytes>maxBytes)throw new GatewayError('PAYLOAD_TOO_LARGE','Webhook payload too large.',false,413);chunks.push(c);}return Buffer.concat(chunks);}
 const constant=(a,b)=>{const x=crypto.createHash('sha256').update(String(a)).digest(),y=crypto.createHash('sha256').update(String(b)).digest();return crypto.timingSafeEqual(x,y);};
+function validateBrand(value){
+ const {name,tagline,color,logo}=value;
+ if(typeof name!=='string'||!name.trim()||name.trim().length>55||
+    typeof tagline!=='string'||!tagline.trim()||tagline.trim().length>85||typeof color!=='string'||!/^#[0-9a-f]{6}$/i.test(color)||
+    typeof logo!=='string'||logo.length>180000)
+  throw new GatewayError('INVALID_BRAND','Revisa el nombre, el lema, el color y el tamaño del logo.',false,400);
+ if(logo){
+  const image=logo.match(/^data:image\/(png|jpeg|webp);base64,([A-Za-z0-9+/]+={0,2})$/);
+  if(!image)throw new GatewayError('INVALID_LOGO','Elige una imagen PNG, JPG o WebP.',false,400);
+  const bytes=Buffer.from(image[2],'base64');
+  const signature={png:'89504e470d0a1a0a',jpeg:'ffd8ff',webp:'52494646'}[image[1]];
+  if(!bytes.toString('hex',0,8).startsWith(signature)||(image[1]==='webp'&&bytes.toString('ascii',8,12)!=='WEBP'))
+   throw new GatewayError('INVALID_LOGO','No se pudo abrir la imagen elegida.',false,400);
+ }
+ return {name:name.trim(),tagline:tagline.trim(),color,logo};
+}
 // A provider may resolve the configured model alias to a dated snapshot.
 function reportedModel(model, {model:primary, fallbackModel}) {
  if (typeof model !== 'string') return null;
@@ -23,17 +40,20 @@ function createGateway({root,store:providedStore,backendCall,fetchWorkflow=fetch
  const config=()=>{const e={...parseEnv(path.join(root,'.env')),...process.env};return {streamChat:true,adminEmail:e.TT_ADMIN_EMAIL||'',adminSite:e.TT_PAGES_ORIGIN?'https://devnnex.github.io/TURISMO-TROPICAL.COM/':'http://127.0.0.1:4173/',appsScriptUrl:e.TT_APPS_SCRIPT_URL||'',hmacKey:e.TT_WORKFLOW_HMAC_KEY||'',adminKey:e.TT_ADMIN_HMAC_KEY||'',n8nUrl:e.TT_N8N_AGENT_URL||'http://127.0.0.1:5678/webhook/turismo-tropical-agent-v1',model:e.TT_MODEL||'gpt-4o-mini',fallbackModel:e.TT_MODEL_FALLBACK||'gpt-4o-mini',adminUser:e.TT_ADMIN_USER||'admin',adminPassword:e.TT_ADMIN_PASSWORD||'',sessionSecret:e.TT_SESSION_SECRET||'',publicOrigin:e.TT_PUBLIC_ORIGIN||'http://127.0.0.1:4173',vapidSubject:e.TT_VAPID_SUBJECT||'https://localhost',whatsappVerifyToken:e.TT_WHATSAPP_VERIFY_TOKEN||'',whatsappAppSecret:e.TT_WHATSAPP_APP_SECRET||'',whatsappAccessToken:e.TT_WHATSAPP_ACCESS_TOKEN||'',whatsappPhoneNumberId:e.TT_WHATSAPP_PHONE_NUMBER_ID||'',whatsappGraphVersion:e.TT_WHATSAPP_GRAPH_VERSION||'v27.0'};};
  const voiceFiles=new Map();
  const push=createPushService({keysPath:path.join(root,'.runtime/vapid.json'),subject:config().vapidSubject,store});
- function publish(owner,type,data){for(const stream of streams){if(!store.session(stream.session.id))continue;if(stream.session.id===owner||owner==='__owners__'&&stream.session.role==='admin'){stream.res.write(`event: ${type}\ndata: ${JSON.stringify(data)}\n\n`);}}}
+ function publish(owner,type,data){for(const stream of streams){if(!store.session(stream.session.id))continue;if(owner==='__brand__'||stream.session.id===owner||owner==='__owners__'&&stream.session.role==='admin'){stream.res.write(`event: ${type}\ndata: ${JSON.stringify(data)}\n\n`);}}}
  const account=createAccount({store,config,backendCall});
  const mailTimer=setInterval(()=>account.flush().catch(()=>{}),1500);
  mailTimer.unref();
  const controller=new Controller({store,config,onEvent:publish,backendCall,queueReceipt:account.queue});
  const adminRecords=createAdminRecords({store,controller,publish});
+ const adminCatalog=createAdminCatalog({store,controller});
  if(backendCall||config().hmacKey)controller.catalog.start();
  const adminContexts=new Map();
  const adminAssistant=createAdminAssistant({store,api:(...args)=>controller.api(...args),config,fetchWorkflow,contexts:adminContexts,
   onChange(plan,data){
-   if(plan.action==='catalog.upsert'||plan.action==='settings.patch')controller.catalog.invalidate();
+   if(plan.action==='catalog.upsert'||plan.action==='settings.patch'){
+    controller.catalog.invalidate();adminCatalog.invalidate();
+   }
    if(plan.action==='bookings.cancel')controller.catalog.invalidate();
    const local=plan.entity==='bookings'&&store.recordAny('bookings',plan.record_id);
    if(local&&data.status&&data.version)controller.record(local.owner,'bookings',{...local.record,status:data.status},data.version,'admin-assistant');
@@ -123,7 +143,7 @@ function createGateway({root,store:providedStore,backendCall,fetchWorkflow=fetch
    const record=s.role==='admin'&&adminRecords.hidden(col,r.id)?{id:r.id,deleted:true}:r;
    updates.push({collection:col,version:r.serverVersion||1,record});
   }
-  return {updates,cursor:0,cursor_epoch:epoch};
+  return {updates,cursor:0,cursor_epoch:epoch,brand:store.get('agency:brand')};
  }
  async function mutation(s,p,requestId){
   const intent=p.intent;if(!intent||typeof intent.type!=='string')throw new GatewayError('INVALID_INTENT','Falta la intención del cambio.');
@@ -265,7 +285,7 @@ function createGateway({root,store:providedStore,backendCall,fetchWorkflow=fetch
     throw new GatewayError('NOT_FOUND','Ruta no disponible.',false,404);
    }
    if(fromPages(req)){
-    if(!['/api/session','/api/session/check','/api/gateway','/api/voice','/api/events','/api/admin/login','/api/admin/logout','/api/admin/knowledge','/api/admin/forgot','/api/admin/reset','/api/admin/setup','/api/admin/recovery-email','/api/admin/assistant'].includes(url.pathname))throw new GatewayError('FORBIDDEN','Ruta privada.',false,403);
+    if(!['/api/session','/api/session/check','/api/gateway','/api/voice','/api/events','/api/admin/login','/api/admin/logout','/api/admin/knowledge','/api/admin/forgot','/api/admin/reset','/api/admin/setup','/api/admin/recovery-email','/api/admin/assistant','/api/admin/catalog','/api/admin/brand'].includes(url.pathname))throw new GatewayError('FORBIDDEN','Ruta privada.',false,403);
     res.setHeader('Vary','Origin');
     res.setHeader('Access-Control-Allow-Origin',process.env.TT_PAGES_ORIGIN);
     res.setHeader('Access-Control-Allow-Credentials','true');
@@ -305,6 +325,21 @@ function createGateway({root,store:providedStore,backendCall,fetchWorkflow=fetch
    }
    if(url.pathname==='/api/admin/logout'&&req.method==='POST'){const s=session(req);if(s){store.db.prepare('DELETE FROM subscriptions WHERE owner=?').run(s.id);store.deleteSession(s.id);}setCookie(res,null,req);return json(res,200,{ok:true,data:{logged_out:true}});}
    const s=session(req);if(!s)throw new GatewayError('SESSION_REQUIRED','La sesión expiró. Vuelve a abrir el sitio.',false,401);
+   if(url.pathname==='/api/admin/catalog'){
+    if(s.role!=='admin')throw new GatewayError('FORBIDDEN','Solo para administración.',false,403);
+    if(req.method==='GET')return json(res,200,{ok:true,data:await adminCatalog.read(url.searchParams.get('actualizar')==='1')});
+    if(req.method==='POST'){
+     limit(req,'catalog-write',30);
+     return json(res,200,{ok:true,data:await adminCatalog.save(await body(req))});
+    }
+   }
+   if(url.pathname==='/api/admin/brand'&&req.method==='POST'){
+    if(s.role!=='admin')throw new GatewayError('FORBIDDEN','Solo para administración.',false,403);
+    const brand=validateBrand(await body(req));
+    store.set('agency:brand',brand);
+    publish('__brand__','brand.updated',{brand});
+    return json(res,200,{ok:true,data:{brand}});
+   }
    if(url.pathname==='/api/admin/assistant'&&req.method==='POST'){
     if(s.role!=='admin')throw new GatewayError('FORBIDDEN','Solo para administración.',false,403);
     limit(req,'owner-assistant',18);

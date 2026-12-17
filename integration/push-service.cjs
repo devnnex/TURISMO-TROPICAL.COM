@@ -265,11 +265,13 @@ function createPushService({ keysPath, subject, store, sendNotification } = {}) 
         type: 'booking.confirmed',
         committed: true,
         source: 'backend',
+        occurred_at:detail.occurred_at,
         booking: {
           id,
           version,
           status: 'confirmed',
           reference: String(booking.reference || id).slice(0, 100),
+          ...(detail.occurred_at?{destination:String(booking.destination||'').slice(0,160),departure_date:booking.departure_date,travelers:booking.travelers}:{}),
         },
       });
     return deliverToOwners(id, version, payload);
@@ -279,7 +281,8 @@ function createPushService({ keysPath, subject, store, sendNotification } = {}) 
       return {accepted:false, sent:0};
     const id = identifier(detail.request.id, 'request_id');
     const payload = JSON.stringify({
-      type: 'request.created', committed: true, source: 'backend', request: {id, version:1},
+      type: 'request.created', committed: true, source: 'backend', occurred_at:detail.occurred_at,
+      request: {id, version:1,...(detail.occurred_at?{destination:String(detail.request.destination||'').slice(0,160),date:detail.request.date,travelers:detail.request.travelers}:{})},
     });
     return deliverToOwners('request:' + id, 1, payload);
   }

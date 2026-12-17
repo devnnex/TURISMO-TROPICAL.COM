@@ -56,6 +56,10 @@ const {createRuntime}=require('./apps-script-mock.cjs');const {Store}=require('.
   const client=await browser.newContext({reducedMotion:'reduce'}),owners=await browser.newContext();const page=await client.newPage(),admin=await owners.newPage();const errors=[];page.on('pageerror',e=>errors.push(e.message));admin.on('pageerror',e=>errors.push(e.message));
   await owners.addInitScript(()=>{
    window.bookingSoundNotes=0;
+   window.officeAnnouncements=[];
+   Object.defineProperty(window,'speechSynthesis',{value:{getVoices:()=>[],speak(utterance){
+    window.officeAnnouncements.push({text:utterance.text,volume:utterance.volume,language:utterance.lang});
+   }}});
    window.AudioContext=class {
     state='running';currentTime=1;destination={};
     createOscillator(){return {frequency:{setValueAtTime(){}},connect(){},disconnect(){},start(){window.bookingSoundNotes++;},stop(){}};}
@@ -79,6 +83,35 @@ const {createRuntime}=require('./apps-script-mock.cjs');const {Store}=require('.
   assert.equal(updated.amount_minor,96000000);
   assert.equal(updated.version,2);
   console.log('PASS Owner-only assistant reads Sheets and saves a reviewed proposal exactly once');
+  const catalogURL=base+'/api/admin/catalog?panel=1';
+  assert.equal((await client.request.get(catalogURL)).status(),401);
+  await admin.locator('a[href="#destinations"]').click();
+  await admin.locator('.catalog-plan').first().waitFor();
+  assert.equal(await admin.locator('.catalog-plan').count(),5);
+  const card=admin.locator('.catalog-plan').filter({hasText:'Cartagena'});
+  await card.locator('.catalog-departure summary').click();
+  await card.locator('button[data-fare="S001-ADULTO"]').click();
+  await admin.locator('#catalogEditForm [name="price"]').fill('970000');
+  await admin.locator('#catalogEditForm [type=submit]').click();
+  await card.getByText(/970\.000/).waitFor();
+  assert.equal(runtime.records('fares').find(row=>row.id==='S001-ADULTO').amount_minor,97000000);
+  const writeCatalog=async(entity,record,copy_from,expected_version)=>{
+   const response=await owners.request.post(catalogURL,{data:{id:crypto.randomUUID(),entity,record,copy_from,expected_version}});
+   const result=await response.json();
+   assert(response.ok(),JSON.stringify(result));
+   return result.data.change;
+  };
+  const copy=(await writeCatalog('trips',{id:'PLAN-test-lagos',name:'Ruta de los Lagos'},'P001')).package;
+  assert.equal(copy.trip.active,false);
+  assert.notEqual(copy.destination.id,runtime.records('trips').find(row=>row.id==='P001').destination_id);
+  const dateCopy=(await writeCatalog('departures',{id:'SAL-test-lagos',trip_id:copy.trip.id,departure_date:'2027-03-13',return_date:'2027-03-16',status:'closed'},'S001')).departure;
+  assert.equal(dateCopy.departure.status,'closed');
+  assert.equal(dateCopy.departure.seats_reserved,0);
+  assert.equal(dateCopy.fares.find(row=>row.category==='adult').amount_minor,97000000);
+  await admin.locator('#refreshCatalog').click();
+  await admin.getByRole('heading',{name:'Ruta de los Lagos'}).waitFor();
+  assert.equal(await admin.locator('.catalog-plan').count(),6);
+  console.log('PASS The panel loads the catalog, saves an edited fare, and creates an independent draft plan and departure');
   const pagesOrigin='https://devnnex.github.io',priorPagesOrigin=process.env.TT_PAGES_ORIGIN;
   process.env.TT_PAGES_ORIGIN=pagesOrigin;
   const pwa=await browser.newContext();
@@ -122,14 +155,27 @@ const {createRuntime}=require('./apps-script-mock.cjs');const {Store}=require('.
    assert.equal(recovered.status,'completed');assert.equal(recoveredReplies.length,1);assert(recoveredReplies[0].text.includes('naturaleza'));assert(!recoveredReplies[0].text.includes('interrumpi'));assert.equal(gateway.store.db.prepare("SELECT COUNT(*) AS n FROM events WHERE type='chat.failed'").get().n,0);
    console.log('PASS An interrupted partial stream is replaced by one coherent saved answer without asking the traveler to resend');
   await page.locator('[data-section="national"]').click();
+  await admin.locator('#adminNav a[href="#dashboard"]').click();
   await admin.locator('#testBookingSound').click();
-  await admin.evaluate(()=>{window.bookingSoundNotes=0;});
+  await page.bringToFront();
+  await admin.evaluate(()=>{
+   Object.defineProperty(document,'visibilityState',{get:()=> 'hidden'});
+   window.bookingSoundNotes=0;
+   window.officeAnnouncements=[];
+  });
   async function say(text,expected){await page.locator('#chatInput').fill(text);await page.locator('#chatForm').evaluate(f=>f.requestSubmit());try{await page.waitForFunction(t=>document.querySelector('#messages').textContent.includes(t),expected,{timeout:15000});}catch(e){console.error('EXPECTED',expected,'UI',await page.locator('#messages').textContent(),'JOBS',gateway.store.db.prepare('SELECT id,status,error FROM jobs').all(),'SYNC',await page.evaluate(()=>TT.sync.getStatus()));throw e;}await page.waitForFunction(()=>document.querySelector('#typingIndicator').hidden);}
   await say('Quiero viajar a Cartagena','Cuántos adultos');await say('Somos dos adultos y sin menores','nombre');await say('Me llamo Ana Ejemplo, mi correo es ana-gateway@example.com','Autorizas');await say('Sí autorizo','nombres completos');await say('Ana Ejemplo, Luz Prueba','Total de demostración');
+  await admin.waitForFunction(()=>window.bookingSoundNotes===9);
+  assert.equal(await admin.locator('a[href="#requests"] .attention').textContent(),'1');
   assert.equal(runtime.records('customers').length,0);await say('Me interesa','aceptes su resumen');assert.equal(runtime.records('bookings').filter(b=>b.status==='confirmed').length,0);
   await say('Acepto las condiciones y confirmo la reserva','quedó registrada y confirmada');assert.equal(runtime.records('bookings').filter(b=>b.status==='confirmed').length,1);
   await admin.waitForFunction(()=>TT.read().bookings?.some(b=>b.status==='confirmed'));await page.waitForFunction(()=>document.querySelector('.booking-success-card')||document.querySelector('[role="status"]')?.textContent.includes('reserva'));
-  await admin.waitForFunction(()=>window.bookingSoundNotes===3);
+  await admin.waitForFunction(()=>window.bookingSoundNotes===18);
+  const announcements=await admin.evaluate(()=>window.officeAnnouncements);
+  assert.equal(announcements.length,2);
+  assert.match(announcements[0].text,/Nueva solicitud de viaje.*Cartagena.*2 viajeros/);
+  assert.match(announcements[1].text,/Nueva reserva confirmada.*Cartagena.*2 viajeros/);
+  assert(announcements.every(item=>item.volume===1&&item.language.startsWith('es')));
   await admin.locator('#notificationsButton').click();
   await admin.locator('[data-request-notice]:not([data-request-notice=""])').waitFor();
   assert.equal(await admin.locator('[data-request-notice]:not([data-request-notice=""])').count(),1);
@@ -172,6 +218,16 @@ const {createRuntime}=require('./apps-script-mock.cjs');const {Store}=require('.
   await admin.locator('#requestSearch').fill(reference);
   assert(await admin.locator('#requestTable').innerText().then(t=>t.includes('Ana Ejemplo')));
   await admin.locator('a[href="#brand"]').first().click();
+  const brand=admin.locator('#brandForm');
+  await brand.locator('[name=name]').fill('Agencia Ejemplo');
+  assert.equal(await admin.locator('#previewName').textContent(),'Agencia Ejemplo');
+  await brand.locator('#brandLogo').setInputFiles(path.join(__dirname,'../assets/icon-192.png'));
+  await admin.waitForFunction(()=>document.querySelector('#previewLogo').src.startsWith('data:image/'));
+  await brand.locator('[type=submit]').click();
+  await admin.getByText('Identidad de la agencia guardada.').waitFor();
+  await page.waitForFunction(()=>TT.read().brand.name==='Agencia Ejemplo'&&TT.read().brand.logo.startsWith('data:image/'));
+  assert.equal(gateway.store.get('agency:brand').name,'Agencia Ejemplo');
+  console.log('PASS Brand preview, logo upload, durable save and update in an active traveler session');
   const recovery=admin.locator('.recovery-settings');
   await recovery.locator('[name=email]').fill('owner@example.test');
   await recovery.locator('[name=password]').fill('test-owner-password');
@@ -259,7 +315,7 @@ const {createRuntime}=require('./apps-script-mock.cjs');const {Store}=require('.
     assert.equal(await state.jsonValue(),'committed');
    }catch(error){
     const queue=await forgot.evaluate(()=>TT.sync.getStatus().queue.map(({intent,status,errorCode})=>({collection:intent.collection,type:intent.type,status,errorCode})));
-    console.error({archiveResponses,queue});throw error;
+    console.error({archiveResponses,queue,backend:runtime.state.logs.filter(line=>line.startsWith('TT_BACKEND_ERROR')).slice(-5)});throw error;
    }
   }
   await forgot.goto(base+'/admin.html#customers');

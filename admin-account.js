@@ -192,7 +192,7 @@
       } catch(error) {status.textContent=error.message;}
       finally {form.elements.password.value='';button.disabled=false;}
     };
-    document.querySelector('.settings-grid aside')?.prepend(form);
+    document.querySelector('.settings-grid aside')?.append(form);
   }
   window.TTAccount = {init,mountSettings,get resetting(){return !!link;}};
 })();

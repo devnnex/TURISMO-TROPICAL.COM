@@ -241,7 +241,7 @@ const {createRuntime}=require('./apps-script-mock.cjs');const {Store}=require('.
   const pinResponse=temporaryPage.waitForResponse(response=>response.url().includes('/api/admin/login'));
   await temporaryPage.getByRole('button',{name:/Entrar a la agencia/}).click();
   const pinResult=await pinResponse;
-  assert.equal(pinResult.status(),200,(await pinResult.json()).error?.code);
+  assert.equal(pinResult.status(),200);
   await temporaryPage.getByRole('heading',{name:'Nueva contraseña'}).waitFor();
   assert(await temporaryPage.locator('#adminShell').isHidden());
   assert.equal(account.validAccess(temporary),false);

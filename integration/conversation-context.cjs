@@ -28,6 +28,7 @@ function questionFrom(text) {
   let field = null;
   if (/acept|terminos|condiciones/.test(s) && /confirm|reserva|continuar/.test(s)) field = 'acceptance';
   else if(/confirmas.*(?:datos|informacion)|(?:datos|informacion).*(?:correct|bien)|(?:es|son) correct[oa]s?/.test(s))field='data_review';
+  else if (/nombres completos/.test(s) && /pasajeros/.test(s)) field = 'passengers';
   else if (/autoriz|consientes|permiso/.test(s) && /datos|guardar|tratamiento/.test(s)) field = 'consent';
   else if (/adultos/.test(s) && /cuantos|cuantas/.test(s)) field = 'party';
   else if (/edades|que edad|cuantos anos/.test(s)) field = 'child_ages';
@@ -97,7 +98,9 @@ function contextualAnswer(message, context) {
 function serviceRedirect(message) {
   const text = plain(message);
   const unrelatedTask = /\b(?:escribe|escribeme|hazme|haz|crea|creame|genera|generame|resuelve|programa|cuentame|dame)\b.{0,90}\b(?:chiste|poema|cuento|(?:codigo|script|programa) (?:en )?(?:python|javascript|typescript|java|php|c\+\+)|ecuacion|integral (?:definida|indefinida|de)|tarea de matematicas|ensayo sobre)\b/.test(text);
-  if (!unrelatedTask) return null;
+  const unrelatedTopic = /\b(?:futbol|elecciones|partidos politicos|religion|programacion|criptomonedas|cambiar un celular)\b/.test(text) &&
+    !/\b(?:viaje|turismo|salida|agencia|reserva|paquete|tour)\b/.test(text);
+  if (!unrelatedTask && !unrelatedTopic) return null;
   return 'Con gusto te ayudo con viajes, planes y reservas de Turismo Tropical. ¿Qué destino o servicio de la agencia quieres revisar?';
 }
 

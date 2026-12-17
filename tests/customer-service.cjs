@@ -66,27 +66,13 @@ const {createRuntime} = require('./apps-script-mock.cjs');
     assert((await traveler.say('Ana Servicio')).includes('correo'));
     assert((await traveler.say('ana-service@example.com')).includes('¿Autorizas'));
 
-    await traveler.say('¿Qué incluye este plan?', input => {
-      const state = input.conversation_state;
-      assert.equal(state.selected_package.departure_id,third.departure_id);
-      assert.equal(state.known.adults,2);
-      assert.deepEqual(state.known.child_ages,[7]);
-      assert.equal(state.contact_received.name,true);
-      assert.equal(state.contact_received.email,true);
-      assert(state.selected_package.policy.includes);
-      assert(!JSON.stringify(input).includes('ana-service@example.com'));
-      assert(!JSON.stringify(input).includes('Ana Servicio'));
-      return 'El plan incluye los servicios de la ficha publicada. ¿Quieres más información sobre este plan?';
-    });
-    await traveler.say('Sí', input => {
-      assert.equal(input.pending_step,'more_information');
-      assert.equal(input.conversation_state.operation_step,'consent');
-      assert.equal(input.conversation_state.contact_received.consent,false);
-      assert(input.last_assistant.text.endsWith('¿Quieres más información sobre este plan?'));
-      return 'Para gestionar la reserva falta tu autorización. ¿Autorizas a Turismo Tropical a guardar los datos para atender esta solicitud y gestionar la reserva?';
-    });
-    assert.equal(controller.profile(traveler.owner).consent_at,undefined,'A yes to an information question cannot authorize data processing');
-    const summary = await traveler.say('Sí, perfecto');
+    const inclusions=await traveler.say('¿Qué incluye este plan?');
+    assert.match(inclusions, /Incluye: Alojamiento/);
+    assert(inclusions.includes(third.destination));
+    assert(!inclusions.includes('ana-service@example.com'));
+    assert.equal(controller.profile(traveler.owner).consent_at,undefined);
+    assert.match(await traveler.say('Sí, autorizo el tratamiento de mis datos'), /nombres completos/i);
+    const summary = await traveler.say('Ana Servicio, Sol Prueba, Paz Prueba');
     assert(summary.includes('Titular: Ana Servicio'),summary);
     assert(summary.includes(third.destination));
     assert(summary.includes('2 adulto(s), menores de 7 años'));
@@ -115,9 +101,8 @@ const {createRuntime} = require('./apps-script-mock.cjs');
     console.log('PASS No, gracias answers the immediate minors question and advances to the next missing field.');
 
     const flexible = await client('service-origin');
-    assert((await flexible.say('Quiero reservar Cartagena desde Medellín el 2030-01-01')).includes('¿Te sirve esa ciudad'));
-    assert((await flexible.say('Sí')).includes('¿Te sirve esta fecha'));
-    assert.equal(flexible.dialog().slots.origin,flexible.dialog().commercial.selected.origin);
+    assert((await flexible.say('Quiero reservar Cartagena desde Medellín el 2030-01-01')).includes('¿Te sirve esta fecha'));
+    assert.equal(flexible.dialog().slots.origin,'Medellín');
     assert((await flexible.say('Sí, por favor')).includes('¿Cuántos adultos'));
     assert.equal(flexible.dialog().slots.departure_date,flexible.dialog().commercial.selected.date);
     console.log('PASS Accepting a published origin and departure date updates only those fields and advances without a repeated-question loop.');

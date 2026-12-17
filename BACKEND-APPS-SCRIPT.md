@@ -19,7 +19,7 @@ El instalador se puede repetir: conserva registros, claves existentes y hojas aj
 
 Después ejecuta `diagnosticoTurismoTropical()` y verifica `headers_ok: true` para todas las tablas y un mantenimiento programado. Recarga el Sheet para ver el menú **Turismo Tropical**.
 
-**Estado de esta entrega:** el código está probado localmente. El conector disponible en esta sesión devolvió `403 PERMISSION_DENIED` al inspeccionar el Sheet. No se ejecutó la instalación ni se modificaron datos en Google desde aquí.
+El gateway utiliza la aplicación web publicada de Apps Script. La cuenta propietaria autoriza los permisos de hoja de cálculo y envío de correo.
 
 ## Qué queda creado
 
@@ -57,24 +57,35 @@ Después ejecuta `diagnosticoTurismoTropical()` y verifica `headers_ok: true` pa
 
 El prefijo y los encabezados son parte del contrato. No renombres, ordenes manualmente ni borres filas de `TT_OPERACIONES`, `TT_EVENTOS` o `TT_AUDITORIA`. Las protecciones de encabezados son advertencias de edición; la privacidad depende de los permisos del archivo de Google, no de ocultar pestañas.
 
-## Inventario precargado
+## Catálogo comercial de Google Sheets
 
-Todos los precios son **ficticios**, en COP, con el impuesto del ejemplo incluido y base por persona. No son tarifas vigentes de Turismo Tropical ni de otro prestador.
+El catálogo comercial utiliza las cinco filas P001–P005 de TT_VIAJES. La primera petición autenticada después de actualizar Apps Script agrega las columnas y filas que faltan. El instalador también carga los ejemplos en una instalación nueva. Las filas con identificadores existentes conservan sus valores.
 
-| Salida de ejemplo | Duración | Origen | Cupos | Adulto doble/triple | Niño de 2 a 11 | Adulto individual |
-| --- | --- | --- | ---: | ---: | ---: | ---: |
-| Cartagena | 4 días / 3 noches | Bogotá | 20 | $1.390.000 | $1.090.000 | $1.790.000 |
-| San Andrés | 5 días / 4 noches | Bogotá | 16 | $1.890.000 | $1.490.000 | $2.390.000 |
-| Santa Marta | 4 días / 3 noches | Bucaramanga | 24 | $1.290.000 | $990.000 | $1.690.000 |
-| Punta Cana | 5 días / 4 noches | Bogotá | 12 | $3.290.000 | $2.790.000 | $4.090.000 |
+| Datos | Hoja de Google Sheets | Edición |
+| --- | --- | --- |
+| Paquetes | TT_VIAJES y TT_DESTINOS | Nombre, destino, duración, itinerario, descripción, actividad y marca demo. |
+| Detalles y condiciones | TT_CONDICIONES | hotel y categoría en accommodation, transporte en transport, comidas en meals, inclusiones y exclusiones. |
+| Fechas e inventario | TT_SALIDAS | Fecha, hora, punto de encuentro, regreso, capacidad y estado. cupos_disponibles se calcula automáticamente. |
+| Precios | TT_TARIFAS | Tarifa vigente por salida y categoría. Para COP, 950.000 pesos se guardan como 95000000 unidades menores. |
+| Reservas | TT_RESERVAS | Referencia, salida, titular por customer_id, total, aceptación y estado del pago. |
+| Pasajeros | TT_VIAJEROS | Una fila por pasajero vinculada por booking_id. |
+| Titular | TT_CLIENTES | Correo y teléfono de contacto. |
 
-Las fechas se calculan al instalar: 35, 42, 49 y 63 días después, respectivamente. Volver a ejecutar el instalador no mueve salidas ya creadas. Los cupos empiezan libres y cambian con las operaciones; no se inventan reservas ni clientes para llenarlos.
+| Paquete DEMO | Salida | Fecha y hora (Colombia) | Capacidad inicial | COP por persona |
+| --- | --- | --- | ---: | ---: |
+| Cartagena Caribe y Playas | S001 | 15/01/2027 06:00 | 40 | 950.000 |
+| Santa Marta Sol y Naturaleza | S002 | 22/01/2027 05:30 | 35 | 890.000 |
+| San Andrés Experiencia Caribe | S003 | 29/01/2027 08:00 | 20 | 1.850.000 |
+| Eje Cafetero Naturaleza y Aventura | S004 | 05/02/2027 05:00 | 30 | 1.100.000 |
+| Medellín y Encanto de Guatapé | S005 | 12/02/2027 06:00 | 35 | 780.000 |
 
-Los identificadores son `DEMO-SAL-CTG-01`, `DEMO-SAL-ADZ-01`, `DEMO-SAL-SMR-01` y `DEMO-SAL-PUJ-01`. Cada salida tiene tarifas con sufijos `-ADULTO`, `-NINO` e `-INDIVIDUAL`.
+Conserva los ID de los cinco paquetes al reemplazar su contenido comercial y crea las fechas adicionales en TT_SALIDAS vinculadas con trip_id. La hora de regreso se muestra cuando está informada. Valida los puntos de encuentro, horarios, condiciones y tarifas antes de activar las salidas comerciales reales.
 
-La acomodación doble/triple exige al menos dos viajeros. La individual permite uno. Una cotización con menores requiere un adulto y las edades en `child_ages`. Edades fuera de la tarifa seleccionada requieren cotización especial. Esta versión administra plazas por salida; no distribuye automáticamente habitaciones de un hotel ni inventario de una aerolínea.
+El chat consulta el destino solicitado con availability.search y obtiene los hechos comerciales de la salida registrada. Las consultas explícitas de cupos o precio vuelven a Sheets. El controlador conserva el paquete y grupo elegidos entre mensajes breves y envía al modelo solo el contexto necesario para interpretar mensajes.
 
-Las condiciones son plantillas de prueba, no cláusulas legales definitivas. No se asignan a la agencia hoteles, aerolíneas, seguros o números RNT inventados.
+La cotización calcula el precio con las tarifas de la salida. El titular da su correo y su autorización de uso de datos. Se piden los nombres de los pasajeros y se muestra el resumen y las condiciones. Los paquetes del catálogo descuentan cupos al confirmar la aceptación. Apps Script verifica el cupo bajo bloqueo, registra los pasajeros y el movimiento de inventario en el mismo diario transaccional y guarda la clave de idempotencia. Una salida agotada pasa a full (completa). Al cancelar en el backend, el movimiento de liberación devuelve cupos una sola vez. Las solicitudes de cambio del chat se derivan al equipo.
+
+El identificador del comprobante se basa en la referencia de la reserva. El gateway encola el correo y registra la notificación administrativa tras confirmar la escritura. La interfaz activa la animación al recibir el evento confirmado. Los contadores de reservas, bloqueos y cupos en la hoja son campos de operación del backend.
 
 ## Entorno de producción
 

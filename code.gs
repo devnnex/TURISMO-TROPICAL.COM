@@ -81,6 +81,7 @@ const TT_SCHEMA_ = {
     'image_url',
     'demo',
     'active',
+    'passenger_names_required',
   ]),
   departures: ttDefinition_('TT_SALIDAS', [
     'trip_id',
@@ -95,6 +96,9 @@ const TT_SCHEMA_ = {
     'sales_close_at',
     'hold_minutes',
     'demo',
+    'departure_time',
+    'meeting_point',
+    'return_time',
   ]),
   fares: ttDefinition_('TT_TARIFAS', [
     'departure_id',
@@ -409,10 +413,28 @@ const TT_ENUMS_ = {
   'documents.kind': ['ticket', 'voucher', 'insurance', 'receipt', 'consent', 'other'],
   'team.role': ['admin', 'advisor', 'coordinator'],
   'tasks.status': ['scheduled', 'ready', 'leased', 'completed', 'failed', 'cancelled'],
-  'departures.status': ['available', 'closed', 'cancelled'],
+  'departures.status': ['available', 'full', 'closed', 'cancelled'],
   'fares.category': ['adult', 'child'],
   'inventory.kind': ['hold', 'release_hold', 'confirm', 'release_reservation'],
 };
+const TT_AVAILABLE_HEADER_ = 'cupos_disponibles';
+
+function ttHeaderMismatch_(sheet, entity) {
+  const fields = TT_SCHEMA_[entity].fields;
+  const actual = sheet.getRange(1, 1, 1, sheet.getLastColumn()).getDisplayValues()[0];
+  return actual.some(function (header, index) {
+    return header !== (entity === 'departures' && index === fields.length ? TT_AVAILABLE_HEADER_ : fields[index]);
+  });
+}
+
+function ttInstallSeatColumn_(sheet) {
+  const fields = TT_SCHEMA_.departures.fields, column = fields.length + 1;
+  if (sheet.getMaxColumns() < column) sheet.insertColumnsAfter(sheet.getMaxColumns(), column - sheet.getMaxColumns());
+  const capacity = ttColumn_(fields.indexOf('capacity')+1), reserved = ttColumn_(fields.indexOf('seats_reserved')+1);
+  sheet.getRange(1, column).setValue(TT_AVAILABLE_HEADER_);
+  sheet.getRange(2, column).setFormula('=ARRAYFORMULA(IF(A2:A="","",' + capacity + '2:' + capacity +
+    '-' + reserved + '2:' + reserved + '))');
+}
 
 /** One-time installation; safe to run again. Never clears existing records or rotates keys. */
 function instalarTurismoTropical() {
@@ -424,14 +446,7 @@ function instalarTurismoTropical() {
       const spec = TT_SCHEMA_[entity],
         sheet = ss.getSheetByName(spec.sheet);
       if (!sheet || sheet.getLastRow() === 0) return;
-      const width = sheet.getLastColumn();
-      const actual = sheet.getRange(1, 1, 1, width).getDisplayValues()[0];
-      if (
-        actual.length > spec.fields.length ||
-        actual.some(function (h, i) {
-          return h !== spec.fields[i];
-        })
-      ) {
+      if (ttHeaderMismatch_(sheet, entity)) {
         ttFail_(
           'SCHEMA_CONFLICT',
           'La hoja ' + spec.sheet + ' tiene una estructura distinta. No se modificó su contenido.',
@@ -462,6 +477,7 @@ function instalarTurismoTropical() {
       sheet.getRange(1, 1, 1, spec.fields.length).setValues([spec.fields]);
       ttStyleSheet_(sheet, entity);
     });
+    ttInstallSeatColumn_(ss.getSheetByName(TT_SCHEMA_.departures.sheet));
     const repo = new TTRepository_(ss);
     const defaults = {
       'agency.name': 'Turismo Tropical',
@@ -546,6 +562,7 @@ function instalarTurismoTropical() {
     props.setProperties({
       TT_SCHEMA_VERSION: TT_BACKEND_.schema,
       TT_INSTALL_STATE: 'ready',
+      TT_COMMERCIAL_CATALOG: '2',
       TT_INSTALLED_AT: props.getProperty('TT_INSTALLED_AT') || ttNow_(),
     });
     ['operations', 'events', 'audit'].forEach(function (entity) {
@@ -565,6 +582,29 @@ function instalarTurismoTropical() {
     console.log(JSON.stringify(result)); // No keys, message contents or customer data.
     return result;
   });
+}
+
+function ttUpgradeCommercialCatalog_(repo) {
+  const properties = PropertiesService.getScriptProperties();
+  if (properties.getProperty('TT_COMMERCIAL_CATALOG') === '2') return;
+  const entities = ['trips', 'departures'];
+  entities.forEach(function (entity) {
+    const spec = TT_SCHEMA_[entity], sheet = repo.ss.getSheetByName(spec.sheet);
+    if (ttHeaderMismatch_(sheet, entity))
+      ttFail_('SCHEMA_CONFLICT', 'Revisa los encabezados de ' + spec.sheet + '.', 409, false);
+  });
+  ttInstallSeatColumn_(repo.ss.getSheetByName(TT_SCHEMA_.departures.sheet));
+  entities.forEach(function (entity) {
+    const spec = TT_SCHEMA_[entity], sheet = repo.ss.getSheetByName(spec.sheet);
+    if (sheet.getMaxColumns() < spec.fields.length)
+      sheet.insertColumnsAfter(sheet.getMaxColumns(), spec.fields.length - sheet.getMaxColumns());
+    sheet.getRange(1, 1, 1, spec.fields.length).setValues([spec.fields]);
+    ttStyleSheet_(sheet, entity);
+  });
+  ttRecover_(repo);
+  ttSeedAgencyExamples_(repo);
+  SpreadsheetApp.flush();
+  properties.setProperty('TT_COMMERCIAL_CATALOG', '2');
 }
 
 function onOpen() {
@@ -649,7 +689,7 @@ function ttStyleSheet_(sheet, entity) {
   const dataRows = Math.max(1, sheet.getMaxRows() - 1);
   sheet.getRange(2, 1, dataRows, width).setFontSize(11).setVerticalAlignment('top');
   spec.fields.forEach(function (field, i) {
-    if (/(^id$|_id$|_at$|_date$|_until$|reference|phone|document_number|_key$)/.test(field))
+    if (/(^id$|_id$|_at$|_date$|_time$|_until$|reference|phone|document_number|_key$)/.test(field))
       sheet.getRange(2, i + 1, dataRows, 1).setNumberFormat('@');
     if (/(_minor$|^version$|^seq$|^attempts$)/.test(field))
       sheet.getRange(2, i + 1, dataRows, 1).setNumberFormat('0');
@@ -782,8 +822,9 @@ function doPost(event) {
     ttAssertPlain_(payload, 'payload');
     const response = ttWithLock_(function () {
       const repo = new TTRepository_(ttSpreadsheet_());
-      ttRecover_(repo);
       const ctx = { repo: repo, requestId: requestId, actor: actor, action: envelope.action, now: ttNow_() };
+      ttUpgradeCommercialCatalog_(repo);
+      ttRecover_(repo);
       if (ttIsRead_(ctx.action)) return { ok: true, data: ttReadAction_(ctx, payload) };
       if (actor === 'reader') ttFail_('FORBIDDEN', 'Esta credencial solo permite lectura.', 403, false);
       const hash = ttDigest_(ctx.action + '\n' + envelope.payload_json + '\n' + actor);
@@ -951,6 +992,12 @@ class TTRepository_ {
     }
     return this.sheets[entity];
   }
+  lastRow(entity) {
+    const sheet = this.sheet(entity);
+    if (entity !== 'departures') return sheet.getLastRow();
+    const lastId = sheet.getRange(sheet.getMaxRows(), 1);
+    return lastId.getValue() ? lastId.getRow() : lastId.getNextDataCell(SpreadsheetApp.Direction.UP).getRow();
+  }
   decode(entity, values, row) {
     const record = {};
     TT_SCHEMA_[entity].fields.forEach(function (k, i) {
@@ -969,7 +1016,7 @@ class TTRepository_ {
     const memoKey = entity + ':' + id;
     if (Object.prototype.hasOwnProperty.call(this.memo, memoKey)) return this.memo[memoKey];
     const sheet = this.sheet(entity),
-      last = sheet.getLastRow();
+      last = this.lastRow(entity);
     if (last < 2) return (this.memo[memoKey] = null);
     const cache = CacheService.getScriptCache(),
       cacheKey = 'row:' + entity + ':' + ttDigest_(String(id)).slice(0, 30);
@@ -1005,7 +1052,7 @@ class TTRepository_ {
       col = spec.fields.indexOf(field) + 1;
     if (col < 1) ttFail_('INVALID_FIELD', 'Campo de búsqueda no permitido.', 400, false);
     const sheet = this.sheet(entity),
-      last = sheet.getLastRow();
+      last = this.lastRow(entity);
     if (last < 2) return [];
     const matches = sheet
       .getRange(2, col, last - 1, 1)
@@ -1027,7 +1074,7 @@ class TTRepository_ {
   }
   page(entity, cursor, limit) {
     const sheet = this.sheet(entity),
-      last = sheet.getLastRow(),
+      last = this.lastRow(entity),
       offset = cursor || 0,
       start = offset + 2,
       count = Math.max(0, Math.min(limit, last - start + 1));
@@ -1049,7 +1096,7 @@ class TTRepository_ {
   }
   directInsert(entity, record) {
     const sheet = this.sheet(entity),
-      row = sheet.getLastRow() + 1;
+      row = this.lastRow(entity) + 1;
     this.ensureRows(entity, row);
     sheet.getRange(row, 1, 1, TT_SCHEMA_[entity].fields.length).setValues([this.encode(entity, record)]);
     record._row = row;
@@ -1175,7 +1222,7 @@ function ttCommit_(ctx, data, hash) {
     plan = [],
     changes = [];
   const allocate = function (entity) {
-    if (next[entity] === undefined) next[entity] = ctx.repo.sheet(entity).getLastRow() + 1;
+    if (next[entity] === undefined) next[entity] = ctx.repo.lastRow(entity) + 1;
     return next[entity]++;
   };
   entries.forEach(function (entry) {
@@ -1581,7 +1628,9 @@ function ttReadAction_(ctx, p) {
         destinations: r
           .page('destinations', 0, 100)
           .filter(function (d) {
-            return d.active && !d.deleted && (sandbox || d.id.indexOf('DEMO-') !== 0);
+            return d.active && !d.deleted && r.find('trips', 'destination_id', d.id).some(function (trip) {
+              return trip.active && !trip.deleted && ttCommercialPackage_(trip.id) && (sandbox || !trip.demo);
+            });
           })
           .map(ttPublicRecord_),
       };
@@ -2310,215 +2359,72 @@ function ttSaveFollowup_(ctx, p) {
 function ttFutureDate_(days) {
   return Utilities.formatDate(new Date(Date.now() + days * 86400000), TT_BACKEND_.timezone, 'yyyy-MM-dd');
 }
+const TT_COMMERCIAL_DEMOS_ = [
+  ['P001', 'S001', 'Cartagena de Indias', 'Cartagena Caribe y Playas', 4, 3, 'Hotel Caribe Demo', 'Hotel turístico con piscina', 'Bus turístico ida y regreso', 'Desayunos, almuerzos y cenas', 'Centro histórico; Torre del Reloj; Castillo de San Felipe; Playa Blanca; recorrido panorámico', 950000, '2027-01-15', '06:00', 40, 'assets/cartagena.jpg'],
+  ['P002', 'S002', 'Santa Marta', 'Santa Marta Sol y Naturaleza', 4, 3, 'Hotel Bahía Demo', 'Hotel turístico', 'Bus turístico ida y regreso', 'Desayunos, almuerzos y cenas', 'El Rodadero; Playa Blanca; centro histórico; Taganga; recorrido panorámico', 890000, '2027-01-22', '05:30', 35, 'assets/beach.jpg'],
+  ['P003', 'S003', 'San Andrés Islas', 'San Andrés Experiencia Caribe', 5, 4, 'Hotel Coral Demo', 'Hotel turístico', 'Transporte aéreo ida y regreso', 'Desayunos y cenas', 'Bahía; Johnny Cay; Acuario; vuelta a la isla; playas principales', 1850000, '2027-01-29', '08:00', 20, 'assets/caribe.jpg'],
+  ['P004', 'S004', 'Eje Cafetero', 'Eje Cafetero Naturaleza y Aventura', 4, 3, 'Hotel Montaña Demo', 'Hotel campestre', 'Bus turístico ida y regreso', 'Desayunos, almuerzos y cenas', 'Parque del Café; Salento; Valle de Cocora; Filandia; experiencia cafetera', 1100000, '2027-02-05', '05:00', 30, ''],
+  ['P005', 'S005', 'Medellín y Guatapé', 'Medellín y Encanto de Guatapé', 3, 2, 'Hotel Urbano Demo', 'Hotel turístico', 'Bus turístico ida y regreso', 'Desayunos y almuerzos', 'Piedra del Peñol; Guatapé; Zócalos; recorrido panorámico por Medellín; lugares turísticos programados', 780000, '2027-02-12', '06:00', 35, ''],
+];
+
 function ttSeedAgencyExamples_(repo) {
   const insert = function (entity, id, fields) {
     if (!repo.get(entity, id)) repo.directInsert(entity, ttNewRecord_(id, fields));
   };
-  const policy = {
-    name: 'Condiciones de paquete turístico — EJEMPLO',
-    policy_version: 'DEMO-2026-01',
-    price_basis:
-      'Precio total en COP por persona, impuestos del ejemplo incluidos. Acomodación doble o triple; suplemento individual según tarifa.',
-    accommodation:
-      'Hotel de categoría turística de ejemplo, habitación doble o triple. Nombre y categoría exactos deben informarse antes de vender un plan real.',
-    meals: 'Desayuno diario; otros alimentos únicamente si el plan los incluye expresamente.',
-    transport:
-      'Transporte indicado en el itinerario del plan. Horarios, aerolínea y operadores son simulados y no se emiten tiquetes.',
-    baggage:
-      'El equipaje depende de la tarifa confirmada del transportador. En este ejemplo: artículo personal y equipaje de mano de 10 kg; bodega no incluida.',
-    includes:
-      'Alojamiento por las noches indicadas; desayuno; traslados aeropuerto-hotel-aeropuerto en el destino; asistencia de viaje de ejemplo; impuestos del paquete de ejemplo.',
-    excludes:
-      'Gastos personales; alimentación no descrita; excursiones opcionales; equipaje de bodega; tasas o tarjetas de ingreso no expresamente incluidas; trámites migratorios.',
-    required_documents:
-      'Documento de identidad vigente. Para menores y viajes internacionales, verificar documentos, autorizaciones y requisitos vigentes para cada caso con el prestador competente; no inferirlos desde este ejemplo.',
-    child_policy:
-      'Ejemplo comercial: tarifa niño de 2 a 11 años, acompañado por un adulto. Desde 12 años aplica tarifa adulto. Menores de 2 años requieren cotización especial y no se confirman automáticamente.',
-    payment_terms:
-      'Confirmación interna con aceptación del viajero y cupo. Ejemplo de cronograma posterior: abono del 30% en 24 horas y saldo 15 días antes de salir. No es una condición legal universal ni un cobro automático.',
-    changes:
-      'Cambios sujetos a disponibilidad y a las condiciones informadas del servicio; cualquier diferencia debe cotizarse y aceptarse antes de registrarse.',
-    cancellation:
-      'Solicitar estudio de cancelación. Costos y devoluciones se determinan según servicios, condiciones aceptadas y régimen aplicable; no se presume que todo pago sea no reembolsable.',
-    withdrawal_and_refunds:
-      'Retracto, desistimiento, reversión y reembolsos deben evaluarse según el canal, tipo de servicio, circunstancias y normativa vigente. El ejemplo no sustituye esa evaluación ni elimina derechos del consumidor.',
-    force_majeure:
-      'La agencia informará cambios, alternativas y reglas de devolución aplicables ante fuerza mayor o modificaciones del prestador.',
-    privacy_notice:
-      'Recabar autorización y referencia de consentimiento para el tratamiento de datos. No solicitar números de tarjeta, CVV ni información innecesaria por chat.',
-    assistance:
-      'Canales y horarios de atención deben completarse con los de la agencia real. No se ofrecen coberturas de seguro reales en esta demostración.',
-    disclaimer:
-      'INVENTARIO, PRECIOS, OPERADORES Y CONDICIONES SIMULADOS. No constituyen una oferta comercial ni una reserva con terceros. No se asigna un RNT, aerolínea u hotel ficticio a la agencia.',
-    demo: true,
-    active: true,
-  };
-  insert('policies', 'DEMO-POL-CO', policy);
-  const examples = [
-    {
-      code: 'CTG',
-      destination: 'Cartagena',
-      country: 'Colombia',
-      section: 'national',
-      days: 4,
-      nights: 3,
-      origin: 'Bogotá',
-      capacity: 20,
-      adult: 139000000,
-      child: 109000000,
-      single: 179000000,
-      offset: 35,
-      description: 'Cartagena: ciudad amurallada y descanso frente al Caribe.',
-      image: 'assets/cartagena.jpg',
-    },
-    {
-      code: 'ADZ',
-      destination: 'San Andrés',
-      country: 'Colombia',
-      section: 'national',
-      days: 5,
-      nights: 4,
-      origin: 'Bogotá',
-      capacity: 16,
-      adult: 189000000,
-      child: 149000000,
-      single: 239000000,
-      offset: 42,
-      description: 'San Andrés y su mar de siete colores. Tarjeta de ingreso no incluida en el ejemplo.',
-      image: 'assets/caribe.jpg',
-    },
-    {
-      code: 'SMR',
-      destination: 'Santa Marta',
-      country: 'Colombia',
-      section: 'national',
-      days: 4,
-      nights: 3,
-      origin: 'Bucaramanga',
-      capacity: 24,
-      adult: 129000000,
-      child: 99000000,
-      single: 169000000,
-      offset: 49,
-      description:
-        'Descanso en Santa Marta con tiempo libre para explorar. Parques y tours opcionales no incluidos.',
-      image: 'assets/beach.jpg',
-    },
-    {
-      code: 'PUJ',
-      destination: 'Punta Cana',
-      country: 'República Dominicana',
-      section: 'international',
-      days: 5,
-      nights: 4,
-      origin: 'Bogotá',
-      capacity: 12,
-      adult: 329000000,
-      child: 279000000,
-      single: 409000000,
-      offset: 63,
-      description:
-        'Escapada internacional de playa. Documentos y requisitos de ingreso deben verificarse por viajero.',
-      image: 'assets/beach.jpg',
-    },
-  ];
-  examples.forEach(function (e) {
-    const destination = 'DEMO-DEST-' + e.code,
-      trip = 'DEMO-VIAJE-' + e.code,
-      departure = 'DEMO-SAL-' + e.code + '-01';
-    insert('destinations', destination, {
-      name: e.destination,
-      country: e.country,
-      section: e.section,
-      description: e.description,
-      image_url: e.image,
-      duration: e.days + ' días / ' + e.nights + ' noches',
-      currency: 'COP',
-      price_minor: e.adult,
-      active: true,
+  TT_COMMERCIAL_DEMOS_.forEach(function (item) {
+    const [packageId, departureId, destination, name, days, nights, hotel, category, transport, meals, activities, cop, date, time, capacity, image] = item;
+    const destinationId = 'DEST-' + packageId, policyId = 'POL-' + packageId;
+    insert('destinations', destinationId, {
+      name: destination, country: 'Colombia', section: 'national', description: name,
+      image_url: image, duration: days + ' días / ' + nights + ' noches', currency: 'COP', active: true,
     });
-    insert('trips', trip, {
-      name: e.destination + ' · ' + e.days + ' días / ' + e.nights + ' noches · EJEMPLO',
-      destination_id: destination,
-      section: e.section,
-      country: e.country,
-      days: e.days,
-      nights: e.nights,
-      description: e.description,
-      itinerary_json: JSON.stringify([
-        { day: 1, activity: 'Traslado de ejemplo, llegada y registro en alojamiento.' },
-        { day: 2, activity: 'Tiempo libre y actividades expresamente incluidas en el plan.' },
-        { day: e.days, activity: 'Salida del alojamiento y traslado de regreso de ejemplo.' },
-      ]),
-      policy_id: 'DEMO-POL-CO',
-      image_url: e.image,
-      demo: true,
-      active: true,
+    insert('policies', policyId, {
+      name: 'Condiciones DEMO · ' + destination, policy_version: 'DEMO-2027-01',
+      price_basis: 'Tarifa de demostración por pasajero en COP.',
+      accommodation: hotel + ' · ' + category, meals: meals, transport: transport,
+      includes: 'Alojamiento, transporte, alimentación indicada y actividades programadas.',
+      excludes: 'Gastos personales y servicios ajenos a las inclusiones indicadas.',
+      required_documents: 'La agencia verificará los requisitos antes de operar una salida validada.',
+      child_policy: 'Tarifa DEMO de 2 a 11 años con un adulto. Menores de 2 requieren revisión.',
+      payment_terms: 'Esta prueba no genera cobros. La agencia debe publicar las condiciones vigentes antes de comercializar.',
+      changes: 'Solicita los cambios al equipo de Turismo Tropical.',
+      cancellation: 'El equipo de la agencia revisa la solicitud de cancelación.',
+      withdrawal_and_refunds: 'La agencia gestiona las cancelaciones y determina las condiciones aplicables.',
+      privacy_notice: 'Solicitar únicamente los datos necesarios con autorización del titular.',
+      disclaimer: 'DEMO / EJEMPLO. No constituye una oferta real ni una contratación con proveedores.',
+      demo: true, active: true,
     });
-    insert('departures', departure, {
-      trip_id: trip,
-      origin: e.origin,
-      departure_date: ttFutureDate_(e.offset),
-      return_date: ttFutureDate_(e.offset + e.days - 1),
-      capacity: e.capacity,
-      seats_held: 0,
-      seats_reserved: 0,
-      status: 'available',
-      currency: 'COP',
-      sales_close_at: new Date(Date.now() + (e.offset - 3) * 86400000).toISOString(),
-      hold_minutes: 30,
-      demo: true,
+    insert('trips', packageId, {
+      name: name, destination_id: destinationId, section: 'national', country: 'Colombia', days: days, nights: nights,
+      description: name + ' · DEMO', itinerary_json: JSON.stringify(activities.split('; ').map(function (activity) {
+        return {activity: activity};
+      })),
+      policy_id: policyId, image_url: image, demo: true, active: true, passenger_names_required: true,
+    });
+    insert('departures', departureId, {
+      trip_id: packageId, origin: 'Por confirmar', departure_date: date, departure_time: time,
+      meeting_point: 'Terminal de transporte (ubicación por confirmar).',
+      return_date: new Date(Date.parse(date) + (days - 1) * 86400000).toISOString().slice(0, 10),
+      capacity: capacity, seats_held: 0, seats_reserved: 0, status: 'available', currency: 'COP', demo: true,
     });
     [
-      {
-        code: 'ADULTO',
-        category: 'adult',
-        label: 'Adulto · doble/triple',
-        amount: e.adult,
-        min: 12,
-        max: 130,
-        party: 2,
-        accommodation: 'double_or_triple',
-      },
-      {
-        code: 'NINO',
-        category: 'child',
-        label: 'Niño de 2 a 11 años · con adulto',
-        amount: e.child,
-        min: 2,
-        max: 11,
-        party: 2,
-        accommodation: 'double_or_triple',
-      },
-      {
-        code: 'INDIVIDUAL',
-        category: 'adult',
-        label: 'Adulto · habitación individual',
-        amount: e.single,
-        min: 12,
-        max: 130,
-        party: 1,
-        accommodation: 'single',
-      },
-    ].forEach(function (f) {
-      insert('fares', departure + '-' + f.code, {
-        departure_id: departure,
-        code: f.code,
-        category: f.category,
-        label: f.label,
-        amount_minor: f.amount,
-        currency: 'COP',
-        min_age: f.min,
-        max_age: f.max,
-        min_party: f.party,
-        accommodation: f.accommodation,
-        valid_until: new Date(Date.now() + (e.offset - 3) * 86400000).toISOString(),
-        active: true,
-        demo: true,
+      ['ADULTO', 'adult', 12, 130, 2, 'double_or_triple'],
+      ['NINO', 'child', 2, 11, 1, 'double_or_triple'],
+      ['INDIVIDUAL', 'adult', 12, 130, 1, 'single'],
+    ].forEach(function (fare) {
+      const [code, type, min, max, party, accommodation] = fare;
+      insert('fares', departureId + '-' + code, {
+        departure_id: departureId, code: code, category: type, label: code + ' · DEMO', amount_minor: cop * 100,
+        currency: 'COP', min_age: min, max_age: max, min_party: party, accommodation: accommodation, active: true, demo: true,
       });
     });
   });
 }
+
+function ttCommercialPackage_(id) {
+  return TT_COMMERCIAL_DEMOS_.some(function (item) { return item[0] === id; });
+}
+
 function ttConfig_(repo, id, fallback) {
   const r = repo.get('config', id);
   if (!r || r.deleted) return fallback;
@@ -2547,7 +2453,7 @@ function ttAvailability_(repo, id) {
   )
     ttFail_('INVENTORY_CORRUPT', 'Los contadores de cupo requieren revisión.', 409, false);
   const now = ttNow_(),
-    holds = repo.find('bookings', 'departure_id', id).filter(function (b) {
+    holds = (Number(departure.seats_held) > 0 ? repo.find('bookings', 'departure_id', id) : []).filter(function (b) {
       return !b.deleted && b.inventory_state === 'held';
     }),
     expired = holds
@@ -2561,7 +2467,7 @@ function ttAvailability_(repo, id) {
     reserved = Number(departure.seats_reserved || 0),
     available = Math.max(0, Number(departure.capacity) - held - reserved);
   const onSale =
-    departure.status === 'available' &&
+    ['available', 'full'].indexOf(departure.status) >= 0 &&
     departure.departure_date >= ttFutureDate_(0) &&
     (!departure.sales_close_at || departure.sales_close_at > now);
   return {
@@ -2587,41 +2493,44 @@ function ttAvailability_(repo, id) {
   };
 }
 function ttSearchAvailability_(ctx, p) {
-  ttKeys_(p, ['section', 'destination', 'origin', 'from_date', 'to_date', 'travelers', 'cursor', 'limit']);
+  ttKeys_(p, ['section', 'destination', 'origin', 'from_date', 'to_date', 'travelers', 'cursor', 'limit', 'include_full']);
+  const fold = function (value) {
+    return String(value || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+  };
   const cursor = ttInt_(p.cursor, 'cursor', 0, 10000000, false),
     limit = p.limit === undefined ? 10 : ttInt_(p.limit, 'limit', 1, 30, true),
     travelers = p.travelers === undefined ? 1 : ttInt_(p.travelers, 'travelers', 1, 100, true),
     section = p.section ? ttEnum_(p.section, TT_BACKEND_.sections, 'section', true) : '',
     from = ttDate_(p.from_date, 'from_date', false),
     to = ttDate_(p.to_date, 'to_date', false),
-    destination = ttString_(p.destination, 'destination', 0, 150, false).toLowerCase(),
+    destination = fold(ttString_(p.destination, 'destination', 0, 150, false)),
     origin = ttString_(p.origin, 'origin', 0, 150, false).toLowerCase();
   if (from && to && to < from) ttFail_('VALIDATION_ERROR', 'Rango de fechas no válido.', 400, false);
-  const batch = ctx.repo.page('departures', cursor, 100),
-    results = [];
+  const departures = [];
+  TT_COMMERCIAL_DEMOS_.forEach(function (item) {
+    const trip = ctx.repo.get('trips', item[0]);
+    if (!trip || trip.deleted || !trip.active || (section && trip.section !== section) ||
+      (destination && fold(trip.name).indexOf(destination) < 0 &&
+        fold((ctx.repo.get('destinations', trip.destination_id) || {}).name).indexOf(destination) < 0))
+      return;
+    ctx.repo.find('departures', 'trip_id', trip.id).forEach(function (departure) {
+      if (!departure.deleted && (!from || departure.departure_date >= from) &&
+        (!to || departure.departure_date <= to) && (!origin || fold(departure.origin).indexOf(origin) >= 0))
+        departures.push(departure);
+    });
+  });
+  departures.sort(function (a, b) {
+    return String(a.departure_date).localeCompare(String(b.departure_date)) || String(a.id).localeCompare(String(b.id));
+  });
+  const batch = departures.slice(cursor, cursor + 100), results = [];
   let scanned = 0;
   for (let i = 0; i < batch.length; i++) {
     scanned++;
-    const d = batch[i];
-    if (
-      d.deleted ||
-      (from && d.departure_date < from) ||
-      (to && d.departure_date > to) ||
-      (origin && d.origin.toLowerCase().indexOf(origin) < 0)
-    )
-      continue;
-    const trip = ctx.repo.get('trips', d.trip_id);
-    if (
-      !trip ||
-      !trip.active ||
-      trip.deleted ||
-      (section && trip.section !== section) ||
-      (destination && trip.name.toLowerCase().indexOf(destination) < 0)
-    )
-      continue;
     try {
-      const availability = ttAvailability_(ctx.repo, d.id);
-      if (availability.available >= travelers) results.push(availability);
+      const availability = ttAvailability_(ctx.repo, batch[i].id);
+      if (availability.available >= travelers || (p.include_full === true && availability.on_sale)) {
+        results.push(availability);
+      }
     } catch (e) {
       if (['DEMO_INVENTORY', 'UNAVAILABLE'].indexOf(e.ttCode) < 0) throw e;
     }
@@ -2630,7 +2539,7 @@ function ttSearchAvailability_(ctx, p) {
   return {
     results: results,
     next_cursor: cursor + scanned,
-    has_more: cursor + scanned < ctx.repo.sheet('departures').getLastRow() - 1,
+    has_more: cursor + scanned < departures.length,
     as_of: ctx.now,
   };
 }
@@ -2888,7 +2797,10 @@ function ttInventoryMove_(ctx, booking, kind, heldDelta, reservedDelta, reason) 
       409,
       false,
     );
-  ctx.tx.save('departures', d.id, { seats_held: held, seats_reserved: reserved }, undefined, {
+  const status = ['available', 'full'].indexOf(d.status) >= 0
+    ? (reserved === Number(d.capacity) ? 'full' : 'available')
+    : d.status;
+  ctx.tx.save('departures', d.id, { seats_held: held, seats_reserved: reserved, status: status }, undefined, {
     internal: true,
   });
   ctx.tx.save(
@@ -2935,7 +2847,8 @@ function ttValidateDeparture_(ctx, departureId, seats, ownHold) {
   ttExpireHolds_(ctx, departureId);
   const d = ctx.tx.require('departures', departureId),
     trip = ctx.tx.require('trips', d.trip_id);
-  if (!trip.active || d.status !== 'available' || (d.sales_close_at && d.sales_close_at <= ctx.now))
+  if (!trip.active || ['available', 'full'].indexOf(d.status) < 0 ||
+    d.departure_date < ttFutureDate_(0) || (d.sales_close_at && d.sales_close_at <= ctx.now))
     ttFail_('UNAVAILABLE', 'Esta salida no admite reservas.', 409, false);
   if ((trip.demo || d.demo) && ttConfig_(ctx.repo, 'environment.mode', 'sandbox') !== 'sandbox')
     ttFail_('DEMO_INVENTORY', 'No se confirma inventario simulado en producción.', 409, false);
@@ -3020,7 +2933,7 @@ function ttCreateBooking_(ctx, p) {
   };
 }
 function ttConfirmBooking_(ctx, p) {
-  ttKeys_(p, ['booking_id', 'expected_version', 'acceptance', 'supplier_id', 'provider_reference']);
+  ttKeys_(p, ['booking_id', 'expected_version', 'acceptance', 'supplier_id', 'provider_reference', 'passenger_names']);
   let b = ctx.tx.require('bookings', ttId_(p.booking_id, 'booking_id', true));
   if (b.status !== 'pending')
     ttFail_('INVALID_TRANSITION', 'Solo una pre-reserva pendiente puede confirmarse.', 409, false);
@@ -3048,6 +2961,16 @@ function ttConfirmBooking_(ctx, p) {
     Number(b.seats),
     b.inventory_state === 'held' ? Number(b.seats) : 0,
   );
+  const trip = ctx.tx.require('trips', departure.trip_id);
+  const existingTravelers = ctx.tx.find('travelers', 'booking_id', b.id);
+  let passengerNames = [];
+  if (p.passenger_names !== undefined) {
+    if (!Array.isArray(p.passenger_names) || p.passenger_names.length !== Number(b.travelers) - existingTravelers.length)
+      ttFail_('PASSENGER_COUNT_MISMATCH', 'Indica un nombre por cada pasajero que falta registrar.', 400, false);
+    passengerNames = p.passenger_names.map(function (name) { return ttString_(name, 'nombre del pasajero', 2, 150, true); });
+  }
+  if (trip.passenger_names_required === true && existingTravelers.length + passengerNames.length !== Number(b.travelers))
+    ttFail_('PASSENGER_NAMES_REQUIRED', 'Faltan los nombres de los pasajeros de esta reserva.', 400, false);
   if (
     ['departure_date', 'return_date', 'origin', 'currency'].some(function (k) {
       return departure[k] !== b[k];
@@ -3134,6 +3057,9 @@ function ttConfirmBooking_(ctx, p) {
     'Aceptación del viajero y cupos disponibles',
   );
   const row = ctx.tx.save('bookings', b.id, fields, p.expected_version);
+  passengerNames.forEach(function (name) {
+    ttSaveTraveler_(ctx, {booking_id: row.id, name: name});
+  });
   ctx.tx.save(
     'quotes',
     quote.id,
@@ -3642,6 +3568,7 @@ function ttSaveCatalog_(ctx, p) {
       'image_url',
       'demo',
       'active',
+      'passenger_names_required',
     ],
     departures: [
       'id',
@@ -3655,6 +3582,9 @@ function ttSaveCatalog_(ctx, p) {
       'sales_close_at',
       'hold_minutes',
       'demo',
+      'departure_time',
+      'meeting_point',
+      'return_time',
     ],
     fares: [
       'id',
@@ -3679,7 +3609,7 @@ function ttSaveCatalog_(ctx, p) {
   Object.keys(record).forEach(function (key) {
     if (key === 'id') return;
     const value = record[key];
-    if (['active', 'demo'].indexOf(key) >= 0) fields[key] = ttBool_(value, key);
+    if (['active', 'demo', 'passenger_names_required'].indexOf(key) >= 0) fields[key] = ttBool_(value, key);
     else if (/_minor$/.test(key)) fields[key] = ttMoney_(value, key, true);
     else if (
       ['days', 'nights', 'capacity', 'min_age', 'max_age', 'min_party', 'hold_minutes', 'position'].indexOf(
@@ -3702,6 +3632,10 @@ function ttSaveCatalog_(ctx, p) {
     else if (key === 'image_url') {
       fields[key] = ttString_(value, key, 0, 1800, false);
       if (fields[key] && !/^assets\/[a-z0-9_.-]+$/i.test(fields[key])) ttURL_(fields[key], key, true);
+    } else if (/_time$/.test(key)) {
+      fields[key] = ttString_(value, key, 0, 5, false);
+      if (fields[key] && !/^(?:[01][0-9]|2[0-3]):[0-5][0-9]$/.test(fields[key]))
+        ttFail_('VALIDATION_ERROR', 'Usa hora de 24 horas (HH:mm).', 400, false);
     } else if (/_date$/.test(key)) fields[key] = ttDate_(value, key, true);
     else if (/(_at|_until)$/.test(key)) fields[key] = ttTimestamp_(value, key, false);
     else if (key === 'itinerary_json') {
@@ -4080,6 +4014,12 @@ function mantenimientoTurismoTropical() {
       .forEach(function (q) {
         process('maintenance.expire_quote', 'expire_quote', function (ctx) {
           ctx.tx.save('quotes', q.id, { status: 'expired' }, undefined, { internal: true });
+          ctx.tx.find('bookings', 'quote_id', q.id).filter(function (b) {
+            return b.status === 'pending' && b.inventory_state === 'none';
+          }).forEach(function (b) {
+            ctx.tx.save('bookings', b.id, Object.assign({status:'expired', inventory_state:'released', amount_due_minor:0},
+              ttBalance_(0, Number(b.paid_minor || 0))), undefined, {internal:true});
+          });
         });
       });
     repo

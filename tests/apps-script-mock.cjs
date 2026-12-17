@@ -25,6 +25,14 @@ function createRuntime(options = {}) {
     getRow() {
       return this.row;
     }
+    getValue() {
+      return this.getValues()[0][0];
+    }
+    getNextDataCell() {
+      let row = this.row;
+      while (row > 1 && !this.sheet.data[row - 1]?.[this.col - 1]) row--;
+      return new Range(this.sheet, row, this.col);
+    }
     getValues() {
       return Array.from({ length: this.rows }, (_, r) =>
         Array.from(
@@ -62,6 +70,9 @@ function createRuntime(options = {}) {
     setValue(value) {
       new Range(this.sheet, this.row, this.col).setValues([[value]]);
       return this;
+    }
+    setFormula(formula) {
+      return this.setValue(formula);
     }
     merge() {
       return this;
@@ -261,6 +272,7 @@ function createRuntime(options = {}) {
       getUi: () => ui,
       newDataValidation: () => chain,
       ProtectionType: { RANGE: 'range' },
+      Direction: { UP: 'up' },
     },
     PropertiesService: { getScriptProperties: () => props },
     CacheService: {

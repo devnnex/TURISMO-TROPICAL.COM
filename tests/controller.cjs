@@ -11,7 +11,8 @@ const {Store}=require('../integration/store.cjs');const {Controller}=require('..
   assert((await say('Quiero viajar a Cartagena')).includes('Cuántos adultos'));
   assert((await say('Somos 2 adultos y no hay menores')).includes('nombre'));
   assert((await say('Me llamo Ana Ejemplo, mi correo es ana-test@example.com')).includes('Autorizas'));
-  const quote=await say('Sí autorizo');assert(quote.includes('Titular: Ana Ejemplo'));assert(quote.includes('Total de demostración'));assert.equal(rt.records('customers').length,0);
+  assert.match(await say('Sí autorizo'), /nombres completos/);
+  const quote=await say('Ana Ejemplo, Luz Prueba');assert(quote.includes('Titular: Ana Ejemplo'));assert(quote.includes('Total de demostración'));assert.equal(rt.records('customers').length,0);
   const leads = events.filter(event => event.type === 'request.created');
   assert.equal(leads.length,1);
   assert.equal(leads[0].owner,'__owners__');
@@ -55,7 +56,8 @@ const {Store}=require('../integration/store.cjs');const {Controller}=require('..
   assert((await sayCommercial('Sí, perfecto')).includes('¿Cuántos adultos viajan?'));assert.equal(c.dialog(commercialOwner,commercialConversation).selected_departure,alternative.departure_id);
   assert((await sayCommercial('Listo, quiero reservar para cuatro personas')).includes('Tengo anotados 4 viajeros'));assert.equal(c.dialog(commercialOwner,commercialConversation).slots.party_total,4);
   assert((await sayCommercial('Somos cuatro adultos y no hay menores. Me llamo Ana Prueba, mi correo es ana-prueba@example.com')).includes('¿Autorizas'));
-  const summary=await sayCommercial('Sí autorizo');assert(summary.includes('Titular: Ana Prueba'));assert(summary.includes(alternative.destination));assert(summary.includes('4 adulto(s)'));
+  assert.match(await sayCommercial('Sí autorizo'), /nombres completos/);
+  const summary=await sayCommercial('Ana Prueba, Luz Prueba, Eva Prueba, Sol Prueba');assert(summary.includes('Titular: Ana Prueba'));assert(summary.includes(alternative.destination));assert(summary.includes('4 adulto(s)'));
   const finalReply=await sayCommercial('Acepto las condiciones y confirmo la reserva');assert(finalReply.includes('quedó registrada y confirmada'));assert(finalReply.includes('cola de envío al correo'));
   const fourTravelerBooking=rt.records('bookings').find(b=>b.status==='confirmed'&&b.travelers===4);assert(fourTravelerBooking);assert.equal(fourTravelerBooking.departure_id,alternative.departure_id);assert.equal(store.record(commercialOwner,'bookings',fourTravelerBooking.id).status,'confirmed');assert(events.some(e=>e.type==='booking.confirmed'&&e.owner==='__owners__'&&e.data.committed===true));assert.equal(c.dialog(commercialOwner,commercialConversation).commercial.intent,'completed');
   assert.equal(planAdvice({id:'exit-check',owner:commercialOwner,conversation_id:commercialConversation,body:{section:'national',user_message_id:'commercial-message-'+sequence}},c),null);

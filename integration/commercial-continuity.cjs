@@ -36,14 +36,57 @@ function matchesDuration(item, duration) {
   return (duration.days===null || item.days===duration.days) && (duration.nights===null || item.nights===duration.nights);
 }
 
+const destinations = new Map([
+  ['cartagena', 'Cartagena'], ['santa marta', 'Santa Marta'], ['san andres', 'San Andrés'],
+  ['eje cafetero', 'Eje Cafetero'], ['medellin', 'Medellín'], ['guatape', 'Guatapé'],
+]);
+
+function catalogDestination(message) {
+  const text = fold(message);
+  for (const [alias, name] of destinations) {
+    if (new RegExp('\\b' + alias + '\\b').test(text)) return name;
+  }
+  return '';
+}
+
+function catalogDetail(text) {
+  if (/\b(?:cupos?|disponibilidad|plazas?|puestos?|quedan|hay espacio)\b/.test(text)) return 'availability';
+  if (/\b(?:precio\w*|tarifa\w*|cuesta|vale|valor)\b/.test(text)) return 'price';
+  if (/\b(?:alimentacion|comida\w*|desayuno\w*|almuerzo\w*|cena\w*)\b/.test(text)) return 'meals';
+  if (/\b(?:hotel\w*|alojamiento|hospedaje)\b/.test(text)) return 'accommodation';
+  if (/\b(?:transporte|bus|avion|aereo)\b/.test(text)) return 'transport';
+  if (/\b(?:actividades|itinerario|excursiones?|que visitan|que lugares|recorrido\w*)\b/.test(text)) return 'activities';
+  if (/\b(?:incluye\w*|inclusiones|exclusiones)\b/.test(text)) return 'services';
+  if (/\b(?:condiciones|politica|reglas)\b/.test(text)) return 'terms';
+  if (/\b(?:horario\w*|a que hora|punto de encuentro|donde (?:nos )?(?:encontramos|reunimos)|fecha\w*|cuando salen?|cuando viajan|cuando regresan|regreso)\b/.test(text)) return 'schedule';
+  return '';
+}
+
 function catalogTurn(message, section, dialog, context) {
   if (['flights','bookings'].includes(section) || dialog.offer || dialog.booking_id || dialog.contact_review || dialog.interpretation_review) return null;
   const text=fold(message), previous=fold(context?.last_assistant?.text);
+  if (dialog.awaiting==='passengers' && !/[¿?]/.test(text)) return {type:'passengers'};
+  const destination=catalogDestination(message);
+  const detail=catalogDetail(text);
   const looking=/\b(?:paquetes?|planes|tours?|salidas|opciones)\b/.test(text) &&
     /\b(?:tienes?|tienen|ofrecen?|hay|busco|(?:quiero|quisiera) (?:ver|un|una)|mostra\w*|muestra\w*|publicad[oa]s?|disponibles?|para|a)\b/.test(text) &&
     !/\b(?:cancela\w*|reprogram\w*|no quiero|precio|cuanto cuesta|comprobante)\b/.test(text);
-  if (looking && !context?.question?.field?.endsWith('_confirmation')) return {type:'list',details:/\b(?:incluye\w*|hotel|alojamiento|excursiones?|tours?)\b/.test(text)};
   const state=commercialState(dialog,context);
+  const reserve=/\b(?:reservar|reservame|reserva|apartar|separar|agendar|me apunto)\b/.test(text) && !/[¿?]/.test(text);
+  const unknown=(!destination && !dialog.awaiting && !dialog.selected_departure)
+    ? text.match(/\b(?:paquetes? para|paquetes? en|viajar a|salidas? a|planes? para|planes? en|tours? en)\s+([a-z][a-z ]{1,55})[?!.]*$/)?.[1]?.trim()
+    : '';
+  const requestedDestination=destination || (unknown && !/^(?:mi|el|la|las|los|un|una|dos|tres|cuatro|fin|familia|parejas)\b/.test(unknown) ? unknown : '');
+  if (/\b(?:otra opcion|otro paquete|otra alternativa|muestrame otra|ver otros planes|ver otras opciones)\b/.test(text))
+    return {type:'list',destination:requestedDestination};
+  if (detail && !reserve && (requestedDestination || state.selected || dialog.slots?.destination || /[¿?]/.test(text) ||
+      /^(?:precio|cupos|tarifa|horarios?|cuanto|que|dime|cuando)\b/.test(text)))
+    return {type:'details',detail,destination:requestedDestination};
+  if ((looking || requestedDestination && /\b(?:conocer|informacion|que hay|que ofrecen|que tienen)\b/.test(text) ||
+       /\b(?:todos los destinos|cinco destinos|catalogo|que destinos|opciones de viaje)\b/.test(text)) &&
+       !reserve && !context?.question?.field?.endsWith('_confirmation'))
+    return {type:'list',destination:requestedDestination};
+  if (destination || requestedDestination) return {type:'destination',destination:requestedDestination};
   const askingDates=/\b(?:cuando|que fechas?|que dias?)\s+(?:salen?|es la salida|viajan|tienen|hay)\b/.test(text);
   if (section!=='inspiration') return askingDates && state.selected ? {type:'continue'} : null;
   const choosing=context?.question?.field==='package_choice' || /\b(?:paquete|plan|opcion) [a-e]\b/.test(previous);

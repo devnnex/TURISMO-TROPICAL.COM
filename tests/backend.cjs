@@ -36,8 +36,8 @@ function quote(id, prospectId, qty = 2) {
   return success('quotes.upsert', {
     id,
     prospect_id: prospectId,
-    departure_id: 'DEMO-SAL-CTG-01',
-    items: [{ fare_id: 'DEMO-SAL-CTG-01-ADULTO', quantity: qty }],
+    departure_id: 'S001',
+    items: [{ fare_id: 'S001-ADULTO', quantity: qty }],
     status: 'sent',
   });
 }
@@ -55,11 +55,12 @@ function confirm(id, requestId) {
     {
       booking_id: id,
       expected_version: get('bookings', id).version,
+      passenger_names: ['Pasajero Prueba Uno','Pasajero Prueba Dos'],
       acceptance: {
         accepted: true,
         accepted_at: iso(),
         reference: 'chat:acepto-viaje-y-condiciones',
-        policy_version: 'DEMO-2026-01',
+        policy_version: 'DEMO-2027-01',
       },
     },
     requestId ? { id: requestId } : {},
@@ -69,8 +70,8 @@ try {
   const install = rt.call('instalarTurismoTropical');
   assert.equal(install.ok, true);
   assert(rt.sheets.size >= 29);
-  assert.equal(rt.records('trips').length, 4);
-  assert.equal(rt.records('fares').length, 12);
+  assert.equal(rt.records('trips').length, 5);
+  assert.equal(rt.records('fares').length, 15);
   assert.equal(rt.records('customers').length, 0);
   assert.equal(rt.ss.getSheetByName('Hoja original').getRange(2, 1).getDisplayValue(), 'Dato existente');
   pass('Installer creates full schema, inventory, fares and conditions; preserves existing sheets');
@@ -167,15 +168,15 @@ try {
     adults: 2,
   });
   const q = quote('quote-one', 'lead-one');
-  assert.equal(q.total_minor, 278000000);
+  assert.equal(q.total_minor, 190000000);
   assert.equal(q.currency, 'COP');
   fail(
     'quotes.upsert',
     {
       id: 'quote-tamper',
       prospect_id: 'lead-one',
-      departure_id: 'DEMO-SAL-CTG-01',
-      items: [{ fare_id: 'DEMO-SAL-CTG-01-ADULTO', quantity: 2, unit_amount_minor: 1 }],
+      departure_id: 'S001',
+      items: [{ fare_id: 'S001-ADULTO', quantity: 2, unit_amount_minor: 1 }],
     },
     'UNKNOWN_FIELD',
   );
@@ -184,20 +185,20 @@ try {
     {
       id: 'quote-children',
       prospect_id: 'lead-one',
-      departure_id: 'DEMO-SAL-CTG-01',
-      items: [{ fare_id: 'DEMO-SAL-CTG-01-NINO', quantity: 2 }],
+      departure_id: 'S001',
+      items: [{ fare_id: 'S001-NINO', quantity: 2 }],
     },
     'PARTY_RULE',
   );
   pass('Authoritative tariffs, exact totals, accommodation and accompanied-child rules');
-  const availableBefore = success('availability.get', { departure_id: 'DEMO-SAL-CTG-01' }).available;
+  const availableBefore = success('availability.get', { departure_id: 'S001' }).available;
   hold('booking-one', 'quote-one');
   fail('quotes.upsert', {
-    id:'quote-one', expected_version:1, prospect_id:'lead-one', departure_id:'DEMO-SAL-CTG-01',
-    items:[{fare_id:'DEMO-SAL-CTG-01-ADULTO',quantity:3}], status:'sent'
+    id:'quote-one', expected_version:1, prospect_id:'lead-one', departure_id:'S001',
+    items:[{fare_id:'S001-ADULTO',quantity:3}], status:'sent'
   }, 'QUOTE_IN_USE');
   assert.equal(
-    success('availability.get', { departure_id: 'DEMO-SAL-CTG-01' }).available,
+    success('availability.get', { departure_id: 'S001' }).available,
     availableBefore - 2,
   );
   assert.equal(rt.records('customers').length, 0);
@@ -210,20 +211,21 @@ try {
         accepted: false,
         accepted_at: iso(),
         reference: 'not accepted',
-        policy_version: 'DEMO-2026-01',
+        policy_version: 'DEMO-2027-01',
       },
     },
     'ACCEPTANCE_REQUIRED',
   );
   pass('Pre-reservation holds seats without creating a client or accepting on their behalf');
   const confirmationPayload = {
+    passenger_names: ['Pasajero Prueba Uno','Pasajero Prueba Dos'],
     booking_id: 'booking-one',
     expected_version: 1,
     acceptance: {
       accepted: true,
       accepted_at: iso(),
       reference: 'chat:acepto',
-      policy_version: 'DEMO-2026-01',
+      policy_version: 'DEMO-2027-01',
     },
   };
   const confirmed = success('bookings.confirm', confirmationPayload, { id: 'confirm-stable-0001' });
@@ -231,8 +233,8 @@ try {
   assert.equal(confirmed.external_supplier_booking_created, false);
   assert.equal(rt.records('customers').length, 1);
   assert.equal(get('prospects', 'lead-one').status, 'won');
-  assert.equal(get('departures', 'DEMO-SAL-CTG-01').seats_held, 0);
-  assert.equal(get('departures', 'DEMO-SAL-CTG-01').seats_reserved, 2);
+  assert.equal(get('departures', 'S001').seats_held, 0);
+  assert.equal(get('departures', 'S001').seats_reserved, 2);
   assert.equal(
     rt.post('bookings.confirm', confirmationPayload, { id: 'confirm-stable-0001' }).replayed,
     true,
@@ -243,7 +245,7 @@ try {
   quote('quote-three', 'lead-two');
   hold('booking-two', 'quote-two', false);
   hold('booking-three', 'quote-three', false);
-  const dep = get('departures', 'DEMO-SAL-CTG-01');
+  const dep = get('departures', 'S001');
   success(
     'catalog.upsert',
     { entity: 'departures', record: { id: dep.id, capacity: 4 }, expected_version: dep.version },
@@ -260,7 +262,7 @@ try {
         accepted: true,
         accepted_at: iso(),
         reference: 'aceptado',
-        policy_version: 'DEMO-2026-01',
+        policy_version: 'DEMO-2027-01',
       },
     },
     'INSUFFICIENT_CAPACITY',
@@ -277,7 +279,7 @@ try {
     external_reference: 'BANK-0001',
     paid_at: iso(),
   });
-  assert.equal(payment.balance_minor, 268000000);
+  assert.equal(payment.balance_minor, 180000000);
   const duplicatePayment = success('payments.record', {
     booking_id: 'booking-one',
     kind: 'receipt',
@@ -367,7 +369,7 @@ try {
   });
   assert.equal(get('followups', follow.followup_id).status, 'completed');
   pass('Follow-up queue uses leases, worker ownership and explicit acknowledgments');
-  const d2 = get('departures', 'DEMO-SAL-CTG-01');
+  const d2 = get('departures', 'S001');
   success(
     'catalog.upsert',
     { entity: 'departures', record: { id: d2.id, capacity: 20 }, expected_version: d2.version },
@@ -385,13 +387,14 @@ try {
   pass('Expired holds stop counting and are durably released before new allocations');
   // Cause a real partial multi-table write, then retry the exact operation through doPost.
   const recoverPayload = {
+    passenger_names: ['Pasajero Prueba Uno','Pasajero Prueba Dos'],
     booking_id: 'booking-after-expiry',
     expected_version: get('bookings', 'booking-after-expiry').version,
     acceptance: {
       accepted: true,
       accepted_at: iso(),
       reference: 'acepto-recuperacion',
-      policy_version: 'DEMO-2026-01',
+      policy_version: 'DEMO-2027-01',
     },
   };
   rt.state.fault = (name, row) => name === 'TT_PROSPECTOS' && row >= 2;
@@ -434,7 +437,7 @@ try {
   rt.state.busy = false;
   assert(!rt.state.logs.some((x) => x.includes(rt.state.properties.TT_HMAC_WORKFLOW)));
   pass('Workflow cannot edit tariffs, contention is retryable and secrets are not logged');
-  const policy = get('policies', 'DEMO-POL-CO');
+  const policy = get('policies', 'POL-P001');
   fail(
     'catalog.upsert',
     {
@@ -449,24 +452,24 @@ try {
   const family = success('quotes.upsert', {
     id: 'quote-family',
     prospect_id: 'lead-two',
-    departure_id: 'DEMO-SAL-CTG-01',
+    departure_id: 'S001',
     items: [
-      { fare_id: 'DEMO-SAL-CTG-01-ADULTO', quantity: 2 },
-      { fare_id: 'DEMO-SAL-CTG-01-NINO', quantity: 1 },
+      { fare_id: 'S001-ADULTO', quantity: 2 },
+      { fare_id: 'S001-NINO', quantity: 1 },
     ],
     child_ages: [8],
     status: 'sent',
   });
-  assert.equal(family.total_minor, 387000000);
+  assert.equal(family.total_minor, 285000000);
   fail(
     'quotes.upsert',
     {
       id: 'quote-baby',
       prospect_id: 'lead-two',
-      departure_id: 'DEMO-SAL-CTG-01',
+      departure_id: 'S001',
       items: [
-        { fare_id: 'DEMO-SAL-CTG-01-ADULTO', quantity: 1 },
-        { fare_id: 'DEMO-SAL-CTG-01-NINO', quantity: 1 },
+        { fare_id: 'S001-ADULTO', quantity: 1 },
+        { fare_id: 'S001-NINO', quantity: 1 },
       ],
       child_ages: [1],
     },
@@ -489,8 +492,10 @@ try {
   customerSheet.data[0][0] = 'id';
   pass('Runtime schema changes are detected before interpreting or writing customer data');
   const booking = get('bookings', 'booking-after-expiry');
+  const traveler = rt.records('travelers').find(row => row.booking_id === booking.id);
   success('travelers.upsert', {
-    id: 'traveler-one',
+    id: traveler.id,
+    expected_version: traveler.version,
     booking_id: booking.id,
     name: 'Titular de ejemplo',
     birth_date: '1990-01-01',
@@ -500,7 +505,8 @@ try {
   success('documents.upsert', {
     id: 'document-one',
     booking_id: booking.id,
-    traveler_id: 'traveler-one',
+    traveler_id: traveler.id,
+    expected_version: traveler.version,
     kind: 'voucher',
     label: 'Voucher de ejemplo',
     url: 'https://example.com/private-voucher',

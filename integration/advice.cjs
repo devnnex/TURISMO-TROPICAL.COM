@@ -105,7 +105,7 @@ function planAdvice(job, controller) {
   const handoff=!!(code || matched) && /cancel|elimin|borrar|editar|modific|cambiar|reprogram|anular/i.test(last.text);
   const memory = extractDiscovery(message,dialog.discovery || {});
   const history = conversation.messages.slice(0,index).slice(-14).map(m => ({
-    role:m.role, text:clean(m.text).slice(0,1200)
+    role:m.role, text:dialog.passenger_message_ids?.includes(m.id)?'[nombres de pasajeros omitidos]':clean(m.text).slice(0,1200)
   }));
   const requests = controller.store.list(owner,'requests').slice(0,3).map(r => ({
     destination:clean(String(r.destination || '')).slice(0,100), date:r.date, status:r.status, travelers:r.travelers

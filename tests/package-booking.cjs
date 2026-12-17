@@ -15,7 +15,7 @@ async function run() {
   const runtime = createRuntime();
   runtime.state.clock = Date.now();
   runtime.call('instalarTurismoTropical');
-  const trip = runtime.records('trips').find(record => record.id === 'DEMO-VIAJE-CTG');
+  const trip = runtime.records('trips').find(record => record.id === 'P001');
   const departure = runtime.records('departures').find(record => record.trip_id === trip.id);
   const unexpectedInference = [];
   const gateway = createGateway({
@@ -97,11 +97,20 @@ async function run() {
 
   try {
     const fresh = await traveler('fresh');
+    const all = await fresh.say('¿Qué paquetes tienen disponibles?');
+    for(const name of ['Cartagena','Santa Marta','San Andrés','Eje Cafetero','Medellín'])assert(all.includes(name),all);
+    assert.doesNotMatch(all,/Punta Cana/);
+    assert.match(await fresh.say('No, gracias'),/continuar|otro paquete/i);
+    assert.match(await fresh.say('¿Qué opinas del fútbol?'),/viajes, planes y reservas/i);
     const packages = await fresh.say('Hola tienes paquetes para Cartagena?');
-    assert.match(packages, /Cartagena.*4 días.*3 noches.*\(A\)/s);
+    assert.match(packages, /Cartagena.*\(A\).*4 días.*3 noches/s);
     assert(packages.includes(departure.departure_date), packages);
     assert.match(packages, /EJEMPLO/i);
-    assert.doesNotMatch(packages, /Paquete B|hotel de 4 estrellas|te gustaría que/i);
+    assert.doesNotMatch(packages, /Paquete B|Santa Marta|hotel de 4 estrellas|te gustaría que/i);
+    assert.match(await fresh.say('¿A qué hora sale Cartagena?'),/06:00/);
+    assert.match(await fresh.say('¿Cuánto cuesta Cartagena?'),/950[.,]000/);
+    assert.match(await fresh.say('¿Qué hotel tiene Cartagena?'),/Hotel Caribe Demo/);
+    assert.match(await fresh.say('¿Cuántos cupos quedan en Cartagena?'),/40 cupos/);
 
     const selection = await fresh.say('A');
     assert.match(selection, /Cuántos adultos/i);
@@ -119,17 +128,22 @@ async function run() {
     assert.match(contact, /nombre/i);
     assert.equal(fresh.state().slots.children_count, 0);
     assert.match(await fresh.say('Alex Ejemplo, alex-viajero@example.test, +573000000129'), /Autorizas/i);
-    const summary = await fresh.say('Sí, autorizo');
+    assert.match(await fresh.say('Sí, autorizo'), /nombres completos/i);
+    const summary = await fresh.say('Alex Ejemplo, Sam Prueba, Noa Viajero');
     assert.match(summary, /3 adulto\(s\)/i);
     assert.match(summary, /Alex Ejemplo/);
     assert.match(summary, /demostración/i);
     assert.equal(runtime.records('bookings').filter(record => record.status === 'confirmed').length, 0);
+    assert.equal(runtime.records('departures').find(record=>record.id===departure.id).seats_held,0);
     assert.match(await fresh.say('Listo, adelante'), /quedó registrada y confirmada/i);
     const bookings = runtime.records('bookings').filter(record => record.status === 'confirmed');
     assert.equal(bookings.length, 1);
     assert.equal(bookings[0].departure_id, departure.id);
     assert.equal(bookings[0].travelers, 3);
     assert.match(bookings[0].reference, /^TT-[A-F0-9]{10}$/);
+    assert.equal(runtime.records('travelers').filter(record=>record.booking_id===bookings[0].id).length,3);
+    const nextVisitor=await traveler('after-reservation');
+    assert.match(await nextVisitor.say('¿Cuántos cupos quedan en Cartagena?'),/37 cupos/);
 
     const byDuration = await traveler('duration');
     await byDuration.say('Hola tienes paquetes para Cartagena?');
@@ -173,8 +187,29 @@ async function run() {
     const requestedDates = await olderChoice.say('No, ese me gusta, me apuntaré a ese, ¿cuándo salen?');
     assert(requestedDates.includes(departure.departure_date), requestedDates);
     assert.doesNotMatch(requestedDates, /hotel de 4 estrellas|un momento/i);
+
+    const lastSeats=runtime.records('departures').find(record=>record.id==='S002');
+    assert.equal(runtime.post('catalog.upsert',{
+      entity:'departures',record:{id:lastSeats.id,capacity:4},expected_version:lastSeats.version,
+    },{role:'admin'}).ok,true);
+    const contenders=await Promise.all(['alba','lucia'].map(async name=>{
+      const guest=await traveler(name);
+      await guest.say('Quiero viajar a Santa Marta');
+      await guest.say('4 adultos sin menores');
+      await guest.say(`${name} Prueba, ${name}-qa@example.test`);
+      await guest.say('Sí, autorizo');
+      assert.match(await guest.say('Sol Prueba, Ana Prueba, Eva Prueba, Paz Prueba'),/resumen de la reserva/i);
+      return guest;
+    }));
+    const decisions=await Promise.all(contenders.map(guest=>guest.say('Acepto y confirmo la reserva')));
+    assert.equal(decisions.filter(text=>/quedó registrada y confirmada/i.test(text)).length,1);
+    assert.equal(decisions.filter(text=>/disponibilidad o la vigencia cambió/i.test(text)).length,1);
+    const soldOut=runtime.records('departures').find(record=>record.id==='S002');
+    assert.equal(soldOut.seats_reserved,4);
+    assert.equal(soldOut.status,'full');
+    assert.match(await nextVisitor.say('¿Cuántos cupos quedan en Santa Marta?'),/salida está completa/i);
     assert.deepEqual(unexpectedInference, []);
-    console.log('PASS Public chat lists the published Cartagena departure, understands letters and durations, recovers the party size from older messages and confirms a single three-person booking.');
+    console.log('PASS Catalog facts, booking after contextual acceptance, updated inventory and concurrent confirmations without overselling.');
   } finally {
     await new Promise(resolve => server.close(resolve));
     gateway.close();

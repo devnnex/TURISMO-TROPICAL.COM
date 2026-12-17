@@ -17,7 +17,7 @@
   const icons = (root = document) => root.querySelectorAll('[data-icon]').forEach(el => { el.outerHTML = icon(el.dataset.icon); });
   const esc = value => String(value ?? '').replace(/[&<>"']/g, char => ({'&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;'}[char]));
   const id = prefix => `${prefix}-${globalThis.crypto?.randomUUID?.() || Date.now().toString(36) + Math.random().toString(36).slice(2)}`;
-  const key = 'turismo-tropical:v1';
+  const key = document.body.classList.contains('admin-page') && location.protocol!=='file:' && !location.search.includes('demo=1') ? 'turismo-tropical:admin:v1' : 'turismo-tropical:v1';
   const sections = [
     {id:'inspiration', title:'Inspírame', subtitle:'El comienzo de algo increíble', icon:'sparkles', heading:'El mundo te espera.\n¿Por dónde empezamos?', copy:'Soy Tropi, tu compañero de viaje. Cuéntame qué sueñas y empecemos a darle forma.', prompts:['Quiero una escapada','Viajar en familia','Explorar el mundo'], welcome:'¿Playa, aventura o una ciudad por descubrir? Cuéntame qué tipo de viaje te gustaría preparar.'},
     {id:'national', title:'Viajes nacionales', subtitle:'Colombia tiene de todo', icon:'map-pin', heading:'Lo extraordinario\ntambién está cerca.', copy:'Playas, montañas y ciudades con historia. Descubramos juntos tu próximo destino en Colombia.', prompts:['Quiero conocer San Andrés','Un viaje a Cartagena','Escapada por Colombia'], welcome:'Vamos a explorar Colombia. ¿Desde qué ciudad sales, cuántas personas viajan y qué fechas tienes en mente?'},

@@ -4,8 +4,15 @@
  const api=window.TT_API_ORIGIN||'', credentials=api?'include':'same-origin';
  const explicitDemo=location.protocol==='file:'||new URLSearchParams(location.search).get('demo')==='1';
  function connection(state,message){window.TT_REMOTE.state=state;document.documentElement.dataset.connection=state;const caption=document.querySelector('.composer-caption>button');if(caption)caption.textContent=message;window.dispatchEvent(new CustomEvent('tt:connection-state',{detail:{state,message}}));}
- if(api&&!explicitDemo){if(admin){location.replace(api+'/admin.html'+location.hash);return;}const link=document.querySelector('.admin-link');if(link)link.href=api+'/admin.html';}
- async function request(url,payload){const response=await fetch(api+url,{method:payload?'POST':'GET',credentials,headers:payload?{'Content-Type':'application/json'}:{},body:payload?JSON.stringify(payload):undefined,cache:'no-store',signal:AbortSignal.timeout(12000)});const result=await response.json();if(!response.ok||!result.ok)throw new Error(result.error?.message||'No fue posible conectar con la agencia.');return result.data;}
+ const scopeKey=admin?'tt:admin-scope':'tt:remote-scope';
+ const endpoint=path=>api+path+(admin?'?panel=1':'');
+ function clearScope(){
+  const prefix=admin?'turismo-tropical:admin-outbox:v1:':'turismo-tropical:outbox:v1:';
+  for(const key of Object.keys(localStorage))if(key.startsWith(prefix))localStorage.removeItem(key);
+  localStorage.removeItem(admin?'turismo-tropical:admin-remote-cursor:v1':'turismo-tropical:remote-cursor:v1');
+  localStorage.removeItem(scopeKey);
+ }
+ async function request(url,payload){const response=await fetch(endpoint(url),{method:payload?'POST':'GET',credentials,headers:payload?{'Content-Type':'application/json'}:{},body:payload?JSON.stringify(payload):undefined,cache:'no-store',signal:AbortSignal.timeout(12000)});const result=await response.json();if(!response.ok||!result.ok)throw new Error(result.error?.message||'No fue posible conectar con la agencia.');return result.data;}
  function displayEvent(type,detail) {
   if (type === 'update') TT.sync.applyUpdates(detail.updates || []);
   if (type === 'chat.delta') window.dispatchEvent(new CustomEvent('tt:chat-delta',{detail}));
@@ -20,7 +27,7 @@
  function live() {
   events?.close();
   if (!window.EventSource || location.hostname.endsWith('.trycloudflare.com')) return;
-  events = new EventSource(api+'/api/events',{withCredentials:true});
+  events = new EventSource(endpoint('/api/events'),{withCredentials:true});
   for (const type of ['update','chat.delta','chat.preview','chat.failed','booking.confirmed','request.created']) {
    events.addEventListener(type,event=>{
     try { displayEvent(type,JSON.parse(event.data)); }
@@ -30,25 +37,29 @@
  }
  function applySession(data){
   current=data;
-  const oldScope=localStorage.getItem('tt:remote-scope');
-  if(oldScope!==data.session_scope){TT.sync.configure({enabled:false});for(const key of Object.keys(localStorage))if(key.startsWith('turismo-tropical:outbox:v1:'))localStorage.removeItem(key);const value=TT.seed();for(const name of ['prospects','requests','customers','conversations','bookings','team'])value[name]=[];delete value.clientSession;TT.write(value);localStorage.setItem('tt:remote-scope',data.session_scope);localStorage.removeItem('turismo-tropical:remote-cursor:v1');}
+  const oldScope=localStorage.getItem(scopeKey);
+  if(oldScope!==data.session_scope){TT.sync.configure({enabled:false});clearScope();const value=TT.seed();for(const name of ['prospects','requests','customers','conversations','bookings','team'])value[name]=[];delete value.clientSession;TT.write(value);localStorage.setItem(scopeKey,data.session_scope);}
   TT.sync.applyUpdates(data.updates||[]);
   if(!admin){TT.update(value=>{value.clientSession=value.clientSession||{id:'cloud-'+data.session_scope,threads:{}};for(const r of value.conversations||[])if(r.section)value.clientSession.threads[r.section]=r.id;},{remote:true});window.dispatchEvent(new CustomEvent('tt:external-change'));}
-  TT.sync.configure({enabled:true,credentials,workflowUrl:(api||location.origin)+'/api/gateway',pollIntervalMs:admin?5000:15000,requestTimeoutMs:40000});live();connection('connected','Conectado con Tropi IA');
-  if(admin){window.TTAdmin?.setAuth(data.role==='admin');if(data.role==='admin'){window.TTAdmin?.refresh();window.TTNotifications?.configure({gatewayUrl:'/api/gateway',vapidPublicKey:data.vapidPublicKey,credentials:'same-origin'});}}
+  TT.sync.configure({enabled:true,credentials,workflowUrl:new URL(endpoint('/api/gateway'),location.href).href,pollIntervalMs:admin?5000:15000,requestTimeoutMs:40000});live();connection('connected','Conectado con Tropi IA');
+  if(admin){window.TTAdmin?.setAuth(data.role==='admin'&&!window.TTAccount?.resetting);if(data.role==='admin'){window.TTAdmin?.refresh();window.TTNotifications?.configure({gatewayUrl:endpoint('/api/gateway'),vapidPublicKey:data.vapidPublicKey,credentials});}}
  }
- window.TT_REMOTE={enabled:false,state:explicitDemo?'demo':'connecting',get role(){return current?.role||'client';},async login(form){try{const fields=new FormData(form);const data=await request('/api/admin/login',{username:fields.get('username'),password:fields.get('pin')});applySession({...current,...data,connected:true});document.getElementById('loginError').hidden=true;}catch(error){const el=document.getElementById('loginError');el.textContent=error.message;el.hidden=false;}},async logout(){await request('/api/admin/logout',{});events?.close();TT.sync.configure({enabled:false});window.TTAdmin?.setAuth(false);localStorage.removeItem('tt:remote-scope');location.reload();}};
+ window.TT_REMOTE={enabled:false,state:explicitDemo?'demo':'connecting',get role(){return current?.role||'client';},get recoveryEmail(){return current?.recoveryEmail||'';},async saveRecovery(fields){const data=await request('/api/admin/recovery-email',fields);current.recoveryEmail=data.email;},async login(form){try{const fields=new FormData(form);const data=await request('/api/admin/login',{username:fields.get('username'),password:fields.get('pin')});form.reset();applySession({...current,...data,connected:true});document.getElementById('loginError').hidden=true;}catch(error){const el=document.getElementById('loginError');el.textContent=error.message;el.hidden=false;}},async logout(){await request('/api/admin/logout',{});events?.close();TT.sync.configure({enabled:false});window.TTAdmin?.setAuth(false);clearScope();localStorage.removeItem('turismo-tropical:admin:v1');location.reload();}};
  window.addEventListener('tt:gateway-events',e=>{for(const item of e.detail||[])displayEvent(item.type,item.detail);});
  window.addEventListener('tt:open-booking',event=>{if(!admin||current?.role!=='admin')return;const b=(TT.read().bookings||[]).find(r=>r.id===event.detail?.booking_id);if(!b){TT.toast('El detalle aún se está sincronizando. Inténtalo en unos segundos.','info');return;}const esc=TT.esc;const total=new Intl.NumberFormat('es-CO',{style:'currency',currency:b.currency||'COP'}).format(Number(b.total_minor||0)/100);TT.modal('Reserva '+(b.reference||b.id),`<dl class="details-grid"><div><dt>Destino</dt><dd>${esc(b.destination||'Por revisar')}</dd></div><div><dt>Estado</dt><dd>${esc(b.status==='confirmed'?'Confirmada internamente':b.status)}</dd></div><div><dt>Salida</dt><dd>${esc(b.departure_date||'')} · ${esc(b.origin||'')}</dd></div><div><dt>Viajeros</dt><dd>${esc(b.travelers||'')}</dd></div><div><dt>Total</dt><dd>${esc(total)}</dd></div><div><dt>Referencia</dt><dd>${esc(b.reference||b.id)}</dd></div></dl><p class="form-note">El pago y la emisión con proveedores se gestionan por separado.</p>`);});
+ if(admin&&!explicitDemo) {
+   window.TTAccount?.init(request);
+   document.querySelector('.demo-login').hidden=true;
+ }
  if(explicitDemo){connection('demo','Demostración de interfaz');return;}
  connection('connecting','Conectando con Tropi…');
  let pendingSession;
  function reconnect(){if(pendingSession)return pendingSession;
  pendingSession=request('/api/session').then(async data=>{
-  if(!data.connected){if(data.demo===true){connection('demo','Demostración de interfaz');return;}connection('offline','El asistente no está conectado · Reintentar');return;}
+  if(!data.connected){if(data.demo===true){if(admin)document.querySelector('.demo-login').hidden=false;connection('demo','Demostración de interfaz');return;}connection('offline','El asistente no está conectado · Reintentar');return;}
   if(api)await request('/api/session/check');
   window.TT_REMOTE.enabled=true;
-  if(admin){const demo=document.querySelector('.demo-login');if(demo)demo.hidden=true;const pin=document.getElementById('pinInput');if(pin){pin.removeAttribute('maxlength');pin.inputMode='text';pin.placeholder='Tu contraseña de la agencia';const label=pin.closest('label');if(label?.firstChild?.nodeType===Node.TEXT_NODE)label.firstChild.textContent='Contraseña';}const intro=document.querySelector('.login-card>p');if(intro)intro.textContent='Ingresa con el usuario y la contraseña de tu agencia.';const workspace=document.querySelector('.workspace-label>span:last-child');if(workspace)workspace.textContent='EN LÍNEA';const status=document.querySelector('.demo-status');if(status)status.textContent='Conectado con la agencia';const footer=document.querySelector('.admin-footer>span:last-child');if(footer)footer.textContent='Reservas verificadas y sincronización en tiempo real.';const help=document.getElementById('loginHelp');if(help)help.onclick=()=>TT.modal('Tu acceso a la agencia','<p class="modal-copy">Ingresa con el usuario y la contraseña de administración configurados por el dueño de la agencia.</p>');}
+  if(admin){const demo=document.querySelector('.demo-login');if(demo)demo.hidden=true;const pin=document.getElementById('pinInput');if(pin){pin.removeAttribute('maxlength');pin.inputMode='text';pin.placeholder='Tu contraseña de la agencia';const label=pin.closest('label');if(label?.firstChild?.nodeType===Node.TEXT_NODE)label.firstChild.textContent='Contraseña';}const intro=document.querySelector('.login-card>p');if(intro)intro.textContent='Ingresa con el usuario y la contraseña de tu agencia.';const workspace=document.querySelector('.workspace-label>span:last-child');if(workspace)workspace.textContent='EN LÍNEA';const status=document.querySelector('.demo-status');if(status)status.textContent='Conectado con la agencia';const footer=document.querySelector('.admin-footer>span:last-child');if(footer)footer.textContent='Reservas verificadas y sincronización en tiempo real.';}
   applySession(data);
  }).catch(()=>connection('offline',location.hostname.endsWith('.github.io')?'Vista pública · Abrir el chat':'Tropi no está disponible · Reintentar')).finally(()=>{pendingSession=null;});return pendingSession;}
  window.TT_REMOTE.reconnect=reconnect;reconnect();

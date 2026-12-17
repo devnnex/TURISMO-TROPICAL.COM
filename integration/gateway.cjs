@@ -1,6 +1,7 @@
 'use strict';
 const fs=require('node:fs');const path=require('node:path');const crypto=require('node:crypto');
 const {Store}=require('./store.cjs');const {runAgentJob}=require('./job-runner.cjs');const {Controller,GatewayError,hash}=require('./controller.cjs');const {createPushService}=require('./push-service.cjs');
+const {createAccount}=require('./account.cjs');
 const {planAdvice,runAdvice}=require('./advice.cjs');
 const sections=['inspiration','national','international','getaways','flights','bookings'];
 const parseEnv=file=>{try{return Object.fromEntries(fs.readFileSync(file,'utf8').split(/\r?\n/).filter(s=>/^\s*[A-Z][A-Z0-9_]*\s*=/.test(s)).map(s=>{const i=s.indexOf('=');return[s.slice(0,i).trim(),s.slice(i+1).trim().replace(/^(['"])(.*)\1$/,'$2')];}));}catch{return {};}};
@@ -17,21 +18,41 @@ function reportedModel(model, {model:primary, fallbackModel}) {
 }
 function createGateway({root,store:providedStore,backendCall,fetchWorkflow=fetch}){
  const store=providedStore||new Store(path.join(root,'.runtime/turismo.sqlite')),streams=new Set(),inflight=new Map(),runningOwners=new Set(),rate=new Map();let stopped=false,workerTimer;
- const config=()=>{const e={...parseEnv(path.join(root,'.env')),...process.env};return {streamChat:true,appsScriptUrl:e.TT_APPS_SCRIPT_URL||'',hmacKey:e.TT_WORKFLOW_HMAC_KEY||'',adminKey:e.TT_ADMIN_HMAC_KEY||'',n8nUrl:e.TT_N8N_AGENT_URL||'http://127.0.0.1:5678/webhook/turismo-tropical-agent-v1',model:e.TT_MODEL||'gpt-4o-mini',fallbackModel:e.TT_MODEL_FALLBACK||'gpt-4o-mini',adminUser:e.TT_ADMIN_USER||'admin',adminPassword:e.TT_ADMIN_PASSWORD||'',sessionSecret:e.TT_SESSION_SECRET||'',publicOrigin:e.TT_PUBLIC_ORIGIN||'http://127.0.0.1:4173',vapidSubject:e.TT_VAPID_SUBJECT||'https://localhost',whatsappVerifyToken:e.TT_WHATSAPP_VERIFY_TOKEN||'',whatsappAppSecret:e.TT_WHATSAPP_APP_SECRET||'',whatsappAccessToken:e.TT_WHATSAPP_ACCESS_TOKEN||'',whatsappPhoneNumberId:e.TT_WHATSAPP_PHONE_NUMBER_ID||'',whatsappGraphVersion:e.TT_WHATSAPP_GRAPH_VERSION||'v27.0'};};
+ const config=()=>{const e={...parseEnv(path.join(root,'.env')),...process.env};return {streamChat:true,adminEmail:e.TT_ADMIN_EMAIL||'',adminSite:e.TT_PAGES_ORIGIN?'https://devnnex.github.io/TURISMO-TROPICAL.COM/':'http://127.0.0.1:4173/',appsScriptUrl:e.TT_APPS_SCRIPT_URL||'',hmacKey:e.TT_WORKFLOW_HMAC_KEY||'',adminKey:e.TT_ADMIN_HMAC_KEY||'',n8nUrl:e.TT_N8N_AGENT_URL||'http://127.0.0.1:5678/webhook/turismo-tropical-agent-v1',model:e.TT_MODEL||'gpt-4o-mini',fallbackModel:e.TT_MODEL_FALLBACK||'gpt-4o-mini',adminUser:e.TT_ADMIN_USER||'admin',adminPassword:e.TT_ADMIN_PASSWORD||'',sessionSecret:e.TT_SESSION_SECRET||'',publicOrigin:e.TT_PUBLIC_ORIGIN||'http://127.0.0.1:4173',vapidSubject:e.TT_VAPID_SUBJECT||'https://localhost',whatsappVerifyToken:e.TT_WHATSAPP_VERIFY_TOKEN||'',whatsappAppSecret:e.TT_WHATSAPP_APP_SECRET||'',whatsappAccessToken:e.TT_WHATSAPP_ACCESS_TOKEN||'',whatsappPhoneNumberId:e.TT_WHATSAPP_PHONE_NUMBER_ID||'',whatsappGraphVersion:e.TT_WHATSAPP_GRAPH_VERSION||'v27.0'};};
  const voiceFiles=new Map();
  const push=createPushService({keysPath:path.join(root,'.runtime/vapid.json'),subject:config().vapidSubject,store});
  function publish(owner,type,data){for(const stream of streams){if(!store.session(stream.session.id))continue;if(stream.session.id===owner||owner==='__owners__'&&stream.session.role==='admin'){stream.res.write(`event: ${type}\ndata: ${JSON.stringify(data)}\n\n`);}}}
- const controller=new Controller({store,config,onEvent:publish,backendCall});
+ const account=createAccount({store,config,backendCall});
+ const mailTimer=setInterval(()=>account.flush().catch(()=>{}),1500);
+ mailTimer.unref();
+ const controller=new Controller({store,config,onEvent:publish,backendCall,queueReceipt:account.queue});
  function cookie(id){const sig=crypto.createHmac('sha256',config().sessionSecret).update(id).digest('base64url');return id+'.'+sig;}
  const fromPages=req=>!!process.env.TT_PAGES_ORIGIN&&req.headers.origin===process.env.TT_PAGES_ORIGIN;
- function session(req){const raw=(req.headers.cookie||'').match(fromPages(req)?/(?:^|;\s*)tt_pages=([^;]+)/:/(?:^|;\s*)tt_session=([^;]+)/)?.[1]||'',parts=raw.split('.');if(parts.length!==2||!constant(raw,cookie(parts[0])))return null;return store.session(parts[0]);}
- function setCookie(res,s,req){if(req&&fromPages(req)){res.setHeader('Set-Cookie',`tt_pages=${cookie(s.id)}; Path=/api; HttpOnly; Secure; SameSite=None; Partitioned; Max-Age=2592000`);return;}res.setHeader('Set-Cookie',`tt_session=${cookie(s.id)}; Path=/; HttpOnly; SameSite=Lax; Max-Age=2592000${config().publicOrigin.startsWith('https:')?'; Secure':''}`);}
+ function cookieName(req){
+  const panel=new URL(req.url,'http://localhost').searchParams.get('panel')==='1';
+  return (fromPages(req)?'tt_pages':'tt_session')+(panel?'_admin':'');
+ }
+ function session(req){
+  const name=cookieName(req)+'=';
+  const raw=(req.headers.cookie||'').split(';').map(v=>v.trim()).find(v=>v.startsWith(name))?.slice(name.length)||'';
+  const parts=raw.split('.');
+  return parts.length===2 && constant(raw,cookie(parts[0])) ? store.session(parts[0]) : null;
+ }
+ function setCookie(res,s,req){
+  const flags=fromPages(req)?'Path=/api; Secure; SameSite=None; Partitioned':
+   'Path=/; SameSite=Lax'+(config().publicOrigin.startsWith('https:')?'; Secure':'');
+  res.setHeader('Set-Cookie',cookieName(req)+'='+(s?cookie(s.id):'')+'; HttpOnly; '+flags+'; Max-Age='+(s?2592000:0));
+ }
  function origin(req){const given=req.headers.origin;if(given&&!fromPages(req)&&given!==config().publicOrigin&&given!==`http://${req.headers.host}`)throw new GatewayError('ORIGIN_DENIED','Origen no autorizado.',false,403);}
  function limit(req,key,max=120){const id=key+':'+((process.env.TT_PAGES_ORIGIN&&req.headers['x-tropi-client-ip'])||req.socket.remoteAddress||''),old=rate.get(id)||{n:0,until:Date.now()+60000};if(old.until<Date.now()){old.n=0;old.until=Date.now()+60000;}old.n++;rate.set(id,old);if(rate.size>2000){for(const [k,v]of rate)if(v.until<Date.now())rate.delete(k);}if(old.n>max)throw new GatewayError('RATE_LIMIT','Espera un momento antes de continuar.',true,429);}
  const contexts=new Map();
  async function handleTurn(job) {
   const plan=planAdvice(job,controller);
-  if(!plan)return runAgentJob({job,store,controller,config,fetchWorkflow,inflight});
+  if(!plan){
+   const prepared=await controller.prepare(job);
+   if(!prepared.requires_model)return controller.complete(job,null);
+   return runAgentJob({job,store,controller,config,fetchWorkflow,inflight});
+  }
   try {
    return await runAdvice({job,controller,store,config,fetchWorkflow,publish,contexts,plan});
   } catch(error) {
@@ -194,7 +215,7 @@ function createGateway({root,store:providedStore,backendCall,fetchWorkflow=fetch
     throw new GatewayError('NOT_FOUND','Ruta no disponible.',false,404);
    }
    if(fromPages(req)){
-    if(!['/api/session','/api/session/check','/api/gateway','/api/voice','/api/events'].includes(url.pathname))throw new GatewayError('FORBIDDEN','Ruta privada.',false,403);
+    if(!['/api/session','/api/session/check','/api/gateway','/api/voice','/api/events','/api/admin/login','/api/admin/logout','/api/admin/knowledge','/api/admin/forgot','/api/admin/reset','/api/admin/recovery-email'].includes(url.pathname))throw new GatewayError('FORBIDDEN','Ruta privada.',false,403);
     res.setHeader('Vary','Origin');
     res.setHeader('Access-Control-Allow-Origin',process.env.TT_PAGES_ORIGIN);
     res.setHeader('Access-Control-Allow-Credentials','true');
@@ -202,11 +223,27 @@ function createGateway({root,store:providedStore,backendCall,fetchWorkflow=fetch
    }
    const rateSession=session(req);limit(req,rateSession?'api-session:'+rateSession.id:'api');
    if(req.method==='POST')origin(req);
-   if(url.pathname==='/api/session'&&req.method==='GET'){let s=session(req);if(!s){s=store.createSession();setCookie(res,s,req);}return json(res,200,{ok:true,data:{role:s.role,session_scope:hash(s.id).slice(0,16),connected:!!(backendCall||config().hmacKey),workflow:'/api/gateway',vapidPublicKey:push.publicKey,...await snapshot(s)}});}
-   if(url.pathname==='/api/admin/login'&&req.method==='POST'){
-    limit(req,'login',8);const p=await body(req),cfg=config();if(!cfg.adminPassword||!constant(p.username,cfg.adminUser)||!constant(p.password,cfg.adminPassword))throw new GatewayError('LOGIN_FAILED','Usuario o contraseña no válidos.',false,401);const old=session(req);if(old){store.db.prepare('DELETE FROM subscriptions WHERE owner=?').run(old.id);store.deleteSession(old.id);}const s=store.createSession('admin');setCookie(res,s);return json(res,200,{ok:true,data:{role:'admin',session_scope:hash(s.id).slice(0,16),vapidPublicKey:push.publicKey,...await snapshot(s)}});
+   if(url.pathname==='/api/session'&&req.method==='GET'){let s=session(req);if(!s){s=store.createSession();setCookie(res,s,req);}return json(res,200,{ok:true,data:{role:s.role,session_scope:hash(s.id).slice(0,16),connected:!!(backendCall||config().hmacKey),workflow:'/api/gateway',vapidPublicKey:push.publicKey,recoveryEmail:s.role==='admin'?account.address():undefined,...await snapshot(s)}});}
+   if(req.method==='POST' && url.pathname==='/api/admin/forgot'){
+    limit(req,'forgot',5);
+    return json(res,202,{ok:true,data:account.forgot(await body(req))});
    }
-   if(url.pathname==='/api/admin/logout'&&req.method==='POST'){const s=session(req);if(s){store.db.prepare('DELETE FROM subscriptions WHERE owner=?').run(s.id);store.deleteSession(s.id);}res.setHeader('Set-Cookie','tt_session=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0');return json(res,200,{ok:true,data:{logged_out:true}});}
+   if(req.method==='POST' && url.pathname==='/api/admin/reset'){
+    limit(req,'reset',6);
+    const data=await account.reset(await body(req));
+    for(const stream of streams)if(stream.session.role==='admin')stream.res.end();
+    setCookie(res,null,req);
+    return json(res,200,{ok:true,data});
+   }
+   if(req.method==='POST' && url.pathname==='/api/admin/recovery-email'){
+    limit(req,'recovery-email',5);
+    if(session(req)?.role!=='admin')throw new GatewayError('FORBIDDEN','Solo para administración.',false,403);
+    return json(res,200,{ok:true,data:await account.register(await body(req))});
+   }
+   if(url.pathname==='/api/admin/login'&&req.method==='POST'){
+    limit(req,'login',8);const p=await body(req),cfg=config();if(!constant(p.username,cfg.adminUser)||!await account.verify(p.password))throw new GatewayError('LOGIN_FAILED','Usuario o contraseña no válidos.',false,401);const old=session(req);if(old){store.db.prepare('DELETE FROM subscriptions WHERE owner=?').run(old.id);store.deleteSession(old.id);}const s=store.createSession('admin');setCookie(res,s,req);return json(res,200,{ok:true,data:{role:'admin',session_scope:hash(s.id).slice(0,16),vapidPublicKey:push.publicKey,recoveryEmail:s.role==='admin'?account.address():undefined,...await snapshot(s)}});
+   }
+   if(url.pathname==='/api/admin/logout'&&req.method==='POST'){const s=session(req);if(s){store.db.prepare('DELETE FROM subscriptions WHERE owner=?').run(s.id);store.deleteSession(s.id);}setCookie(res,null,req);return json(res,200,{ok:true,data:{logged_out:true}});}
    const s=session(req);if(!s)throw new GatewayError('SESSION_REQUIRED','La sesión expiró. Vuelve a abrir el sitio.',false,401);
    if(url.pathname==='/api/session/check'&&req.method==='GET')return json(res,200,{ok:true,data:{active:true}});
    if(url.pathname==='/api/voice' && req.method==='POST'){
@@ -250,6 +287,6 @@ function createGateway({root,store:providedStore,backendCall,fetchWorkflow=fetch
   }catch(error){json(res,error.status||error.statusCode||500,{ok:false,error:{code:error.code||'INTERNAL_ERROR',message:error.code?error.message:'No fue posible completar la operación. Tus cambios siguen pendientes.',retryable:error.retryable??true}});}return true;
  }
  const whatsappTimer=setInterval(()=>{routeWhatsAppInbox().catch(()=>{});materializeWhatsAppReplies().catch(()=>{});sendWhatsAppReplies().catch(()=>{});},1500);whatsappTimer.unref();
- return {handle,store,controller,config,push,close(){stopped=true;clearTimeout(workerTimer);clearInterval(pushTimer);clearInterval(whatsappTimer);for(const s of streams)s.res.end();if(!providedStore)store.close();}};
+ return {handle,store,controller,config,push,close(){stopped=true;clearTimeout(workerTimer);clearInterval(pushTimer);clearInterval(whatsappTimer);clearInterval(mailTimer);for(const s of streams)s.res.end();if(!providedStore)store.close();}};
 }
 module.exports={createGateway,parseEnv,reportedModel};

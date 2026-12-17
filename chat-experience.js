@@ -76,7 +76,7 @@
     else if(follow)scheduleFollow();else move(previousTop);
     updateJump();
   }
-  function transport(){const real=!!(window.TT_REMOTE?.enabled||window.TT?.sync?.enabled);document.body.classList.toggle('chat-is-connected',real);const button=document.querySelector('[data-action="demo-info"]');if(button)button.textContent=real?'Tu viaje con Turismo Tropical':'Sobre esta experiencia';const row=document.getElementById('typingIndicator');if(row){const text=[...row.childNodes].find(n=>n.nodeType===Node.TEXT_NODE);if(text)text.textContent=real?' Tropi está preparando tu respuesta…':' Tropi está escribiendo…';}return real;}
+  function transport(){const real=!!(window.TT_REMOTE?.enabled||window.TT?.sync?.enabled);document.body.classList.toggle('chat-is-connected',real);const button=document.querySelector('[data-action="demo-info"]');if(button)button.textContent=real?'Tu viaje con Turismo Tropical':'Sobre esta experiencia';const row=document.getElementById('typingIndicator');if(row){const text=[...row.childNodes].find(n=>n.nodeType===Node.TEXT_NODE);if(text)text.textContent=real?' Tropi está trabajando y consultando la información…':' Tropi está escribiendo…';}return real;}
   reduced.addEventListener?.('change',()=>{if(reduced.matches)cancelAnimations();});
   document.addEventListener('visibilitychange',()=>{if(document.visibilityState!=='visible')cancelAnimations();});
   window.addEventListener('tt:sync-state',transport);

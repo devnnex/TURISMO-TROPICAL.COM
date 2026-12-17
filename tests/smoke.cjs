@@ -59,7 +59,7 @@ const ok=(name)=>{checked.push(name);console.log('PASS '+name);};
   assert((await client.locator('.request-list').textContent()).includes('Santa Marta'));
   await client.locator('[data-close-modal]').click();
   ok('Client request form validates and saves a reference to My requests');
-  const admin=await context.newPage();await admin.goto(base+'/admin.html');
+  const admin=await context.newPage();await admin.goto(base+'/admin.html?demo=1');
   assert(await admin.locator('#loginScreen').isVisible());assert(!(await admin.locator('#adminShell').isVisible()));
   await admin.locator('[name="username"]').fill('admin');await admin.locator('[name="pin"]').fill('0000');await admin.locator('.login-submit').click();
   assert(await admin.locator('#loginError').isVisible());
@@ -144,7 +144,7 @@ const ok=(name)=>{checked.push(name);console.log('PASS '+name);};
    assert(await client.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),`Client overflow at ${width}`);
    await admin.setViewportSize({width,height:900});
    for(const item of ['dashboard','conversations','requests','destinations','customers','prospects','assistant','team','brand']){
-    await admin.goto(base+'/admin.html#'+item);
+    await admin.goto(base+'/admin.html?demo=1#'+item);
     assert(await admin.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),`Admin ${item} overflow at ${width}`);
    }
   }
@@ -156,13 +156,13 @@ const ok=(name)=>{checked.push(name);console.log('PASS '+name);};
   await client.locator('#openSidebar').click();assert(await client.locator('#travelSidebar').evaluate(el=>el.classList.contains('open')));
   await client.locator('[data-section="international"]').click();assert(!(await client.locator('#sidebarBackdrop').isVisible()));
   assert.equal(await client.locator('#sectionPill').textContent(),'Viajes internacionales');
-  await admin.setViewportSize({width:390,height:844});await admin.goto(base+'/admin.html#conversations');
+  await admin.setViewportSize({width:390,height:844});await admin.goto(base+'/admin.html?demo=1#conversations');
   await admin.locator('#openAdminSidebar').click();await admin.locator('a[href="#dashboard"]').first().click();assert(!(await admin.locator('#adminBackdrop').isVisible()));
-  await admin.goto(base+'/admin.html#conversations');await admin.locator('[data-conversation]').first().click();assert(await admin.locator('#conversationDetail').isVisible());await admin.locator('#conversationBack').click();assert(await admin.locator('#conversationList').isVisible());
+  await admin.goto(base+'/admin.html?demo=1#conversations');await admin.locator('[data-conversation]').first().click();assert(await admin.locator('#conversationDetail').isVisible());await admin.locator('#conversationBack').click();assert(await admin.locator('#conversationList').isVisible());
   ok('Mobile drawer navigation and conversation detail/back behavior');
   await client.locator('#newConversation').click();await client.locator('#confirmAction').click();assert(await client.locator('#welcomeScreen').isVisible());
   ok('New conversation starts clean without mixing contexts');
-  await admin.goto(base+'/admin.html#brand');await admin.locator('#resetDemo').click();await admin.locator('#confirmAction').click();assert.equal(await admin.locator('#brandForm [name="name"]').inputValue(),'Turismo Tropical');
+  await admin.goto(base+'/admin.html?demo=1#brand');await admin.locator('#resetDemo').click();await admin.locator('#confirmAction').click();assert.equal(await admin.locator('#brandForm [name="name"]').inputValue(),'Turismo Tropical');
   await admin.locator('#openAdminSidebar').click();await admin.locator('#logoutButton').click();await admin.locator('#confirmAction').click();assert(await admin.locator('#loginScreen').isVisible());
   await admin.reload();assert(await admin.locator('#loginScreen').isVisible());
   assert(await admin.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),'Login overflow');

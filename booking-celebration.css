@@ -217,3 +217,17 @@
     display: none;
   }
 }
+
+.travel-page .booking-success-card {
+  background:radial-gradient(circle at 85% -60%,#128b88,transparent 54%),linear-gradient(115deg,#083756,#065a6e);
+  color:#fff; border:1px solid #8edcd7; box-shadow:0 8px 25px #08375625; border-radius:19px; align-items:center;
+}
+.travel-page .booking-success-symbol { border-radius:50%; width:38px; height:38px; background:#a1f6d8; color:#075255; box-shadow:0 0 0 5px #a1f6d81c; }
+.travel-page .booking-success-title { font-size:16px; color:white; }
+.travel-page .booking-success-reference, .travel-page .booking-success-destination { color:#dcf6f9; font-size:14px; }
+.travel-page .booking-success-reference b { color:#ffe7a9; letter-spacing:.7px; }
+.travel-page .booking-success-close { color:white; background:#ffffff1f; }
+@media(prefers-reduced-motion:no-preference) {
+  .travel-page .booking-success-symbol { animation:tt-success-seal .72s cubic-bezier(.2,.9,.24,1.45); }
+}
+@keyframes tt-success-seal { from { transform:scale(.2) rotate(-45deg);opacity:0; } to { transform:scale(1) rotate(0);opacity:1; } }

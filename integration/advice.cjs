@@ -10,7 +10,11 @@ const fold = s => s.normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase(
 // The model may advise. Only the existing transaction controller can take actions.
 function needsOperation(message, section, dialog) {
   const s = fold(message).trim();
-  const active = dialog.offer || dialog.pending_booking_id || dialog.awaiting;
+  if (/^(?:(?:muchas |mil )?gracias|feliz dia|muy amable|hasta luego|chao|adios|eso es todo|no gracias|igualmente|buen dia|buenas noches)(?:[!., ]|$)/.test(s) &&
+      !/acept|confirm|cancel|cambi|modific|elimin|pague/.test(s)) return false;
+  if (/\btt-[a-f0-9]{10}\b/i.test(s)) return false;
+  if ((dialog.booking_id || dialog.lookup_reference) && /cancel|elimin|borrar|editar|modific|cambiar|reprogram|anular/.test(s)) return false;
+  const active = !dialog.booking_id && (dialog.offer || dialog.pending_booking_id || dialog.awaiting);
   if (active && !/^(?:¿?)(?:que |por que |como |donde |cual |puedo |me explicas |y si )/.test(s)) return true;
   if (/acepto|confirmo|autorizo|modificar|cambiar (?:mi |la )?reserva/.test(s) && active) return true;
   if (/\b(ya pague|ya transferi|pago realizado|comprobante|reembolso|reclamo|queja|cancelar|humano|hablar con (?:un |una )?(?:asesor|persona)|necesito un asesor)\b/.test(s)) return true;
@@ -33,6 +37,12 @@ function planAdvice(job, controller) {
   const profile = controller.profile(owner);
   const clean = text => controller.sanitize(text,profile);
   const message = clean(last.text);
+  const code=last.text.match(/\bTT-[a-f0-9]{10}\b/i)?.[0].toUpperCase();
+  const bookings=controller.store.list(owner,'bookings');
+  const matched=bookings.find(b=>code ? b.reference===code : b.id===dialog.booking_id || b.reference===dialog.lookup_reference);
+  const booking=matched ? {reference:matched.reference,destination:matched.destination,departure:matched.departure_date,
+    status:matched.status,travelers:matched.travelers} : null;
+  const handoff=!!(code || matched) && /cancel|elimin|borrar|editar|modific|cambiar|reprogram|anular/i.test(last.text);
   const memory = extractDiscovery(message,dialog.discovery || {});
   const history = conversation.messages.slice(0,index).slice(-14).map(m => ({
     role:m.role, text:clean(m.text).slice(0,1200)
@@ -45,9 +55,9 @@ function planAdvice(job, controller) {
   const input = JSON.stringify({
     today:new Date().toLocaleDateString('sv-SE',{timeZone:'America/Bogota'}),
     channel:body.channel || 'web', section:body.section, interaction:body.interaction,
-    requests, knowledge, history, travel_memory:memory, pending_step:dialog.awaiting || null, message
+    booking, booking_lookup:code&&!booking?'unverified':null, handoff, requests, knowledge, history, travel_memory:memory, pending_step:dialog.awaiting || null, message
   });
-  return {context:{prompt,input},memory};
+  return {context:{prompt,input},memory,booking,handoff};
 }
 
 function checkContent(text) {
@@ -109,8 +119,9 @@ async function runAdvice({job,controller,store,config,fetchWorkflow,publish,cont
   }
   store.set('inference:'+job.id,{workflow:'turismo-tropical-stream-v1',valid:true,first_ms:first,total_ms:Date.now()-start,frames:count});
   const dialog = controller.dialog(job.owner,job.conversation_id);
+  if(plan.booking)dialog.lookup_reference=plan.booking.reference;
   dialog.discovery = plan.memory;
   controller.saveDialog(job.owner,job.conversation_id,dialog);
-  return controller.saveAdvice(job,message);
+  return controller.saveAdvice(job,message,plan.handoff);
 }
 module.exports = {planAdvice,runAdvice,readAdvice,needsOperation};

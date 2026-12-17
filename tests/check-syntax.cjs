@@ -16,6 +16,8 @@ for (const file of [
   'integration/job-runner.cjs',
   'integration/conversation-buffer.cjs',
   'admin-assistant.js',
+  'admin-account.js',
+  'integration/account.cjs',
   'pwa.js',
   'notification-center.js',
   'service-worker.js',

@@ -19,8 +19,9 @@
     timer = null,
     pollTimer = null,
     lastOrder = 0;
-  const queueKey = 'turismo-tropical:outbox:v1:',
-    cursorKey = 'turismo-tropical:remote-cursor:v1';
+  const panel = document.body.classList.contains('admin-page');
+  const queueKey = panel?'turismo-tropical:admin-outbox:v1:':'turismo-tropical:outbox:v1:',
+    cursorKey = panel?'turismo-tropical:admin-remote-cursor:v1':'turismo-tropical:remote-cursor:v1';
   const collections = [
     'prospects',
     'requests',
@@ -33,9 +34,9 @@
   const versions = new Map();
   const volatileQueue = new Map();
   const pendingReplies = new Map();
-  const pollLockKey = 'turismo-tropical:poll-start:v1';
+  const pollLockKey = panel?'turismo-tropical:admin-poll-start:v1':'turismo-tropical:poll-start:v1';
   const eventChannel =
-    typeof BroadcastChannel === 'function' ? new BroadcastChannel('tt-sync-events-v1') : null;
+    typeof BroadcastChannel === 'function' ? new BroadcastChannel(panel?'tt-admin-events-v1':'tt-sync-events-v1') : null;
   let pollPromise = null,
     pollLastStarted = 0,
     pollBackoffUntil = 0,
@@ -537,7 +538,7 @@
   }
   function renderStatus() {
     let el = document.getElementById('syncStatus');
-    if (!enabled()) {
+    if (!enabled() || !queue.length) {
       el?.remove();
       return;
     }
@@ -554,9 +555,7 @@
     el.dataset.state = failures ? 'error' : queue.length ? 'pending' : 'saved';
     el.textContent = failures
       ? `${failures} cambio(s) requieren revisión`
-      : queue.length
-        ? `${navigator.onLine ? 'Guardando' : 'Sin conexión'} · ${queue.length} pendiente(s)`
-        : 'Cambios sincronizados';
+      : `${navigator.onLine ? 'Guardando' : 'Sin conexión'} · ${queue.length} pendiente(s)`;
   }
   function showQueue() {
     TT.modal(

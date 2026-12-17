@@ -9,7 +9,7 @@
  * Important: Sheets is not a transactional database. The operation journal and script lock
  * provide recoverable, idempotent multi-sheet writes for writers using this API. They do
  * not make concurrent manual spreadsheet edits transactional. Never edit system tables.
- * No emails, WhatsApp messages, supplier bookings or charges are sent by this script.
+ * Signed mail operations send transactional email through MailApp.
  */
 const TT_BACKEND_ = Object.freeze({
   spreadsheetId: '1iWsziRUmpviFsm8GfMyOzMTZyOr4G90MwyWsBc6rpTM',
@@ -1458,6 +1458,7 @@ function ttPublicRecord_(record) {
 
 // ————— Explicit API surface. No dynamic evaluation or arbitrary sheet/range access. —————
 const TT_READ_ACTIONS_ = [
+  'mail.status',
   'system.describe',
   'system.health',
   'settings.get',
@@ -1472,6 +1473,8 @@ const TT_READ_ACTIONS_ = [
   'operations.get',
 ];
 const TT_WRITE_ACTIONS_ = [
+  'mail.reset',
+  'mail.booking',
   'prospects.upsert',
   'customers.upsert',
   'requests.upsert',
@@ -1526,6 +1529,8 @@ function ttIsRead_(action) {
 function ttReadAction_(ctx, p) {
   const r = ctx.repo;
   switch (ctx.action) {
+    case 'mail.status':
+      return {available: MailApp.getRemainingDailyQuota()>0};
     case 'system.describe':
       return {
         version: TT_BACKEND_.version,
@@ -1737,6 +1742,9 @@ function ttReadableEntity_(value) {
 }
 function ttWriteAction_(ctx, p) {
   switch (ctx.action) {
+    case 'mail.reset':
+    case 'mail.booking':
+      return ttMail_(ctx,p);
     case 'prospects.upsert':
       return ttSaveProspect_(ctx, p);
     case 'customers.upsert':
@@ -4099,4 +4107,58 @@ function mantenimientoTurismoTropical() {
       });
     return { ok: true, processed: processed, server_time: ttNow_() };
   });
+}
+
+// Run once from the Apps Script editor to grant mail permission without sending anything.
+function autorizarCorreoTurismoTropical() {
+  return MailApp.getRemainingDailyQuota();
+}
+function ttMailHtml_(value) {
+  return String(value || '').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;')
+    .replace(/"/g,'&quot;').replace(/'/g,'&#39;');
+}
+function ttMail_(ctx,p) {
+  const recovery=ctx.action==='mail.reset';
+  const pages='https://devnnex.github.io/TURISMO-TROPICAL.COM/';
+  let to,subject,title,intro,details='',link,button,footer,plain='';
+  if(recovery) {
+    ttKeys_(p,['email','token','site']);
+    to=ttEmail_(p.email);
+    if(!/^[A-Za-z0-9_-]{43}$/.test(p.token) || [pages,'http://127.0.0.1:4173/','http://localhost:4173/'].indexOf(p.site)<0)
+      ttFail_('INVALID_LINK','Enlace no autorizado.',400,false);
+    link=p.site+'admin.html#reset='+p.token;
+    subject='Restablece tu contraseña de Turismo Tropical';
+    title='Recupera tu acceso';
+    intro='Recibimos una solicitud para cambiar la contraseña de tu panel de agencia. El enlace funciona una sola vez y vence en 15 minutos.';
+    button='Crear nueva contraseña';
+    footer='Si no solicitaste este cambio, ignora el correo. Tu contraseña seguirá igual. No compartas este enlace.';
+  } else {
+    ttKeys_(p,['booking_id']);
+    const b=ctx.tx.require('bookings',ttId_(p.booking_id,'booking_id',true));
+    if(b.status!=='confirmed')ttFail_('NOT_CONFIRMED','La reserva no está confirmada.',409,false);
+    const customer=ctx.tx.require('customers',b.customer_id);
+    const prospect=b.prospect_id && ctx.tx.get('prospects',b.prospect_id);
+    to=ttEmail_((prospect && prospect.email) || customer.email);
+    const name=String(customer.name || '').split(/\s+/)[0];
+    title=(name?'¡Gracias, '+name+'!':'¡Gracias por elegirnos!');
+    subject='Tu reserva en Turismo Tropical · '+b.reference;
+    intro='Tu reserva interna quedó registrada. Conserva la referencia para consultar tu viaje o solicitar cambios.';
+    const rows=[['Referencia',b.reference],['Destino',b.destination],['Salida',b.departure_date],['Regreso',b.return_date],['Origen',b.origin],['Viajeros',b.travelers]];
+    details='<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="padding:12px 18px;background:#f0f9f8;border-radius:14px">'+rows.filter(function(pair){return !!pair[1];}).map(function(pair){
+      plain+=pair[0]+' · '+pair[1]+'\n';
+      return '<tr><td style="padding:8px 0;color:#457071;font-size:14px">'+pair[0]+'</td><td align="right" style="color:#073d51;font-size:15px"><b>'+ttMailHtml_(pair[1])+'</b></td></tr>';
+    }).join('')+'</table>';
+    link=pages+'#bookings';
+    button='Hablar con Tropi';
+    footer='Este registro interno no acredita pago ni emisión de servicios. Si tu plan es de demostración, no corresponde a un viaje real.';
+  }
+  if(!to || /[,;<>\r\n]/.test(to))ttFail_('INVALID_RECIPIENT','Se requiere un correo individual válido.',400,false);
+  if(MailApp.getRemainingDailyQuota()<1)ttFail_('MAIL_QUOTA','Cuota diaria de correo agotada.',503,true);
+  const html='<div style="margin:0;background:#edf5f7;padding:24px 10px;font-family:Arial,sans-serif"><div style="max-width:560px;margin:auto;background:white;border-radius:22px;overflow:hidden">'+
+    '<div style="padding:28px;background:#064663;color:white;font-size:23px;font-weight:bold">turismo <span style="color:#7ce3ce">tropical</span><div style="font-size:11px;letter-spacing:2px;margin-top:8px;color:#bfe8ee">'+(recovery?'ACCESO A LA AGENCIA':'TU VIAJE')+'</div></div>'+
+    '<div style="padding:28px"><h1 style="margin:0 0 16px;color:#083e56;font-size:26px">'+ttMailHtml_(title)+'</h1><p style="font-size:16px;line-height:1.6;color:#31586a">'+intro+'</p>'+details+
+    '<p style="margin:28px 0"><a style="display:inline-block;background:#006e72;color:white;font-weight:bold;text-decoration:none;padding:15px 22px;border-radius:24px" href="'+ttMailHtml_(link)+'">'+button+'</a></p>'+
+    '<p style="padding-top:18px;border-top:1px solid #dae9ef;font-size:13px;line-height:1.6;color:#4b6977">'+footer+'</p></div></div></div>';
+  MailApp.sendEmail({to:to,name:'Turismo Tropical',subject:subject,body:[title,intro,plain,button,link,footer].join('\n\n'),htmlBody:html});
+  return {sent:true};
 }

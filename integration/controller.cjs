@@ -11,7 +11,7 @@ const money=(minor,currency='COP')=>new Intl.NumberFormat('es-CO',{style:'curren
 const now=()=>new Date().toISOString();
 class GatewayError extends Error{constructor(code,message,retryable=false,status=400){super(message);Object.assign(this,{code,retryable,status});}}
 class Controller{
- constructor({store,config,onEvent=()=>{},backendCall}){this.store=store;this.config=config;this.onEvent=onEvent;this.backendCall=backendCall;this.catalogCache=null;this.catalogPending=null;this.bufferLegacy=new Map();this.buffer=new ConversationBuffer({store,api:(...args)=>this.api(...args),canonicalSession:owner=>this.canonicalSession(owner)});}
+ constructor({store,config,onEvent=()=>{},backendCall,queueReceipt=()=>{}}){this.queueReceipt=queueReceipt;this.store=store;this.config=config;this.onEvent=onEvent;this.backendCall=backendCall;this.catalogCache=null;this.catalogPending=null;this.bufferLegacy=new Map();this.buffer=new ConversationBuffer({store,api:(...args)=>this.api(...args),canonicalSession:owner=>this.canonicalSession(owner)});}
  async api(action,payload,operationId,role='workflow'){
   const cfg=this.config(),key=role==='admin'?cfg.adminKey:cfg.hmacKey;
   if(!key&&!this.backendCall)throw new GatewayError('BACKEND_KEY_MISSING',role==='admin'?'Falta la clave privada de administración del backend.':'La conexión con la agencia necesita completar su clave privada.',false,503);
@@ -86,11 +86,11 @@ class Controller{
   return update;
  }
  usesBuffer(section){return section==='inspiration'||!!this.config().streamChat;}
- saveAdvice(job,message) {
+ saveAdvice(job,message,handoff=false) {
   const {owner,conversation_id:id}=job;
   const current=this.assertConversation(owner,id);
   const messages=[...current.messages.filter(m=>m.id!==message.id),message];
-  const saved={...current,messages,updatedAt:message.at};
+  const saved={...current,messages,updatedAt:message.at,...(handoff?{status:'En atención'}:{})};
   // Persist the reply and the CRM outbox together. No network wait on the next turn.
   const db=this.store.db;
   db.exec('BEGIN IMMEDIATE');
@@ -196,7 +196,7 @@ class Controller{
   for(const k of ['origin','budget_minor','currency','departure_date','return_date'])if(discovery.memory[k]!==null)dialog.slots[k]=discovery.memory[k];
   this.saveDialog(job.owner,local.id,dialog);
   const exploring=!this.config().streamChat&&local.section==='inspiration'&&!dialog.selected_departure&&!/cartagena|san andres|santa marta|punta cana|cotiz|cupos|precios|reserva|apartar|planes publicados|opciones publicadas/.test(text);
-  if(!greeting&&!exploring&&local.section!=='bookings'&&!dialog.booking_id)offers=await this.catalog();
+  if(!greeting&&!exploring&&local.section!=='bookings'&&!dialog.booking_id&&!dialog.offer)offers=await this.catalog();
   const minimumSlots={...emptySlots(),...Object.fromEntries(Object.entries(dialog.slots).filter(([k])=>Object.prototype.hasOwnProperty.call(emptySlots(),k))),name:null,email:null,phone:null};
   const approved=this.store.db.prepare('SELECT data FROM knowledge LIMIT 100').all().map(r=>JSON.parse(r.data));
   const lastIndex=(local.messages||[]).findIndex(m=>m.id===last.id);
@@ -275,11 +275,11 @@ class Controller{
     const receipt=bookingReceipt(result,{backend_authenticated:true,section,conversation_id:job.conversation_id,booking_id:b.id,request_id:this.op(job.id,'confirm')});if(!receipt.ok)throw new GatewayError('INVALID_BOOKING_RECEIPT','No recibimos una confirmación verificable. Tu reserva necesita revisión.',true,503);
     const version=result.data.changes.find(c=>c.entity==='bookings'&&c.id===b.id).version;
     const booking={...b,id:b.id,reference:result.data.reference,status:'confirmed',version,customer_id:result.data.customer_id,section,conversation_id:job.conversation_id};
-    dialog.booking_id=b.id;dialog.booking_reference=booking.reference;dialog.offer=null;this.saveDialog(job.owner,job.conversation_id,dialog);
-    this.record(job.owner,'bookings',booking,version,job.id);this.record(job.owner,'customers',{id:booking.customer_id,name:profile.name,email:profile.email,phone:profile.phone,city:profile.city||''},result.data.changes.find(c=>c.entity==='customers'&&c.id===booking.customer_id)?.version||1,job.id);
+    dialog.booking_id=b.id;dialog.booking_reference=booking.reference;dialog.offer=null;dialog.awaiting=null;dialog.pending_booking_id=null;this.saveDialog(job.owner,job.conversation_id,dialog);
+    this.record(job.owner,'bookings',booking,version,job.id);if(profile.email)this.queueReceipt(booking);this.record(job.owner,'customers',{id:booking.customer_id,name:profile.name,email:profile.email,phone:profile.phone,city:profile.city||''},result.data.changes.find(c=>c.entity==='customers'&&c.id===booking.customer_id)?.version||1,job.id);
     if(b.request_id){const request=this.store.record(job.owner,'requests',b.request_id);if(request)this.record(job.owner,'requests',{...request,status:'Confirmada',bookingId:b.id,reference:booking.reference},result.data.changes.find(c=>c.entity==='requests'&&c.id===b.request_id)?.version||request.serverVersion+1,job.id);}
     this.catalogCache=null;
-    return conclude(`¡Tu reserva interna ${booking.reference} se realizó con éxito!\n\n${booking.destination}\nSalida: ${booking.departure_date} desde ${booking.origin}.\nTotal: ${money(booking.total_minor,booking.currency)} para ${booking.travelers} viajero(s).\n\nEl equipo de Turismo Tropical ya tiene el aviso. El pago y la emisión con proveedores se gestionan por separado.${prepared.offers.find(o=>o.departure.id===booking.departure_id)?.demo?' Este plan pertenece al inventario de demostración.':''}`,{booking});
+    return conclude(`¡Tu reserva interna ${booking.reference} se realizó con éxito!\n\n${booking.destination}\nSalida: ${booking.departure_date} desde ${booking.origin}.\nTotal: ${money(booking.total_minor,booking.currency)} para ${booking.travelers} viajero(s).\n\nEl equipo de Turismo Tropical ya tiene el aviso. El pago y la emisión con proveedores se gestionan por separado.${dialog.demo||prepared.offers.find(o=>o.departure.id===booking.departure_id)?.demo?' Este plan pertenece al inventario de demostración.':''}\n\n¿Hay algo más en lo que pueda ayudarte con tu viaje?`,{booking});
   }
   if(section==='flights')return conclude('Puedo ayudarte a solicitar un vuelo. Las tarifas publicadas aqu\u00ed corresponden a paquetes; un asesor revisar\u00e1 origen, destino, fechas y pasajeros antes de ofrecer un tiquete independiente.',{handoff:true});
   const knowledge=approvedKnowledge(this.store.db.prepare('SELECT data FROM knowledge LIMIT 100').all().map(r=>JSON.parse(r.data))).find(k=>k.section===section&&fold(k.question)===text);if(knowledge)return conclude(knowledge.answer);
@@ -320,7 +320,7 @@ class Controller{
   const quote=await this.api('quotes.upsert',{id:quoteId,prospect_id:prospect,request_id:requestId,departure_id:selected.departure.id,items,child_ages:slots.child_ages,status:'sent'},this.op(job.id,'quote'));
   const booking=await this.api('bookings.create',{id:'booking-'+hash(quoteId).slice(0,32),quote_id:quoteId,expected_quote_version:quote.data.version,hold:true},this.op(job.id,'hold'));
   const policy=selected.policy,fingerprint=hash(JSON.stringify({quote:quoteId,total:quote.data.total_minor,policy:policy.policy_version,date:selected.departure.departure_date,party:count}));
-  dialog.quote_id=quoteId;dialog.pending_booking_id=booking.data.booking_id;dialog.awaiting='acceptance';dialog.offer={source:'backend',displayed:false,policy_presented:true,quote_id:quoteId,policy_version:policy.policy_version,total_minor:quote.data.total_minor,currency:quote.data.currency,departure_date:selected.departure.departure_date,return_date:selected.departure.return_date,travelers:count,fingerprint,session_id:this.canonicalSession(job.owner),section,conversation_id:job.conversation_id,shown_at:now(),expires_at:new Date(Math.min(Date.parse(booking.data.hold_expires_at),Date.now()+15*60000)).toISOString()};
+  dialog.demo=selected.demo;dialog.quote_id=quoteId;dialog.pending_booking_id=booking.data.booking_id;dialog.awaiting='acceptance';dialog.offer={source:'backend',displayed:false,policy_presented:true,quote_id:quoteId,policy_version:policy.policy_version,total_minor:quote.data.total_minor,currency:quote.data.currency,departure_date:selected.departure.departure_date,return_date:selected.departure.return_date,travelers:count,fingerprint,session_id:this.canonicalSession(job.owner),section,conversation_id:job.conversation_id,shown_at:now(),expires_at:new Date(Math.min(Date.parse(booking.data.hold_expires_at),Date.now()+15*60000)).toISOString()};
   this.saveDialog(job.owner,job.conversation_id,dialog);
   this.record(job.owner,'requests',{id:requestId,createdAt:now(),name:profile.name,email:profile.email,phone:profile.phone,destination:selected.trip.name,section,date:selected.departure.departure_date,travelers:count,status:'En gestión',notes:'Cotización preparada por Tropi.',sessionId:this.canonicalSession(job.owner)},quote.data.changes.find(c=>c.entity==='requests')?.version||1,job.id);
   return conclude(`Este es el resumen antes de confirmar:\n\n${selected.trip.name}\nSalida: ${selected.departure.departure_date} desde ${selected.departure.origin}; regreso ${selected.departure.return_date}.\n${slots.adults} adulto(s)${slots.child_ages.length?', menores de '+slots.child_ages.join(', ')+' años':''}.\nAcomodación: ${accommodation==='single'?'individual':'doble/triple'}.\nTotal final de ejemplo: ${money(quote.data.total_minor,quote.data.currency)}.\n\nIncluye: ${policy.includes}\nNo incluye: ${policy.excludes}\nCondiciones ${policy.policy_version}: ${policy.payment_terms}\nCambios: ${policy.changes}\nCancelaciones y devoluciones: ${policy.withdrawal_and_refunds}\n\nEl cupo está bloqueado temporalmente hasta ${new Date(booking.data.hold_expires_at).toLocaleTimeString('es-CO',{timeZone:'America/Bogota',hour:'2-digit',minute:'2-digit'})}. ${policy.disclaimer}\n\n¿Aceptas estas condiciones y confirmas la reserva interna? Escribe “Acepto las condiciones y confirmo la reserva”.`,{offer:{quote_id:quoteId,policy_version:policy.policy_version}});
@@ -328,7 +328,7 @@ class Controller{
  async complete(job,planner){
   if(job.status==='completed')return job.result;
   const exploring = this.store.get('prepared:'+job.id)?.exploring;
-  if (this.usesBuffer(job.body.section) && !exploring) {
+  if (this.usesBuffer(job.body.section) && !exploring && !this.config().streamChat) {
    const before = this.assertConversation(job.owner,job.conversation_id);
    await this.ensureBuffer(job.owner,before);
    await this.buffer.flush(job.owner,before,[],job.id+'-before');
@@ -343,7 +343,11 @@ class Controller{
    });
   }
   if (this.usesBuffer(job.body.section) && exploring) await this.ensureBuffer(job.owner, local);
-  const reply=this.usesBuffer(job.body.section)?await this.buffer.flush(job.owner,local,[{id:externalId,role:'assistant',text,at:now()}],job.id+'-reply'):await this.api('messages.append',{conversation_id:job.conversation_id,section:job.body.section,messages:[{external_id:externalId,role:'assistant',content:text,sent_at:now()}]},this.op(job.id,'reply'));
+  // The durable chat outbox can lag a verified CRM operation without delaying the receipt.
+  if(this.config().streamChat){
+   this.store.db.prepare('INSERT INTO chat_sync(id,owner,job_id) VALUES(?,?,?) ON CONFLICT(id) DO UPDATE SET job_id=excluded.job_id,next_run=0,attempts=0').run(local.id,job.owner,job.id);
+  }
+  const reply=this.config().streamChat?{data:{changes:[]}}:this.usesBuffer(job.body.section)?await this.buffer.flush(job.owner,local,[{id:externalId,role:'assistant',text,at:now()}],job.id+'-reply'):await this.api('messages.append',{conversation_id:job.conversation_id,section:job.body.section,messages:[{external_id:externalId,role:'assistant',content:text,sent_at:now()}]},this.op(job.id,'reply'));
   const message={id:externalId,role:'assistant',text,at:now()},messages=new Map((local.messages||[]).map(m=>[m.id,m]));messages.set(message.id,message);
   const remoteVersion=reply.data.changes.find(c=>c.entity==='conversations')?.version||local.serverVersion,version=this.usesBuffer(job.body.section)?Math.max(Number(local.serverVersion||0)+1,remoteVersion):remoteVersion;
   if(decision.offer){const dialog=this.dialog(job.owner,job.conversation_id);if(dialog.offer){dialog.offer.message_id=externalId;dialog.offer.displayed=true;this.saveDialog(job.owner,job.conversation_id,dialog);}}

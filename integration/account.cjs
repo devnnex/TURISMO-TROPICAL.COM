@@ -1,0 +1,104 @@
+'use strict';
+const crypto = require('node:crypto');
+const {promisify} = require('node:util');
+const {createCommand,postCommand} = require('./backend-client.cjs');
+const scrypt = promisify(crypto.scrypt);
+const hash = value => crypto.createHash('sha256').update(value).digest('hex');
+const email = value => typeof value==='string' ? value.trim().toLowerCase() : '';
+const validEmail = value => value.length <= 180 && /^[^\s@,;<>]+@[^\s@,;<>]+\.[^\s@,;<>]+$/.test(value);
+const derive = (password,salt) => scrypt(password,salt,64,{N:32768,r:8,p:3,maxmem:64*1024*1024});
+function reject(code,message,status=400) {throw Object.assign(Error(message),{code,status,retryable:false});}
+
+function createAccount({store,config,backendCall}) {
+  const db=store.db;
+  db.exec('CREATE TABLE IF NOT EXISTS booking_mail(id TEXT PRIMARY KEY, attempts INTEGER DEFAULT 0, next_run INTEGER DEFAULT 0, sent INTEGER DEFAULT 0)');
+  const address=()=>store.get('admin:email') || email(config().adminEmail);
+  let hashing=false, delivering=false;
+  async function verify(password) {
+    if (typeof password!=='string' || password.length>256 || !password) return false;
+    const saved=store.get('admin:password');
+    if (!saved) {
+      const initial=config().adminPassword;
+      return !!initial && crypto.timingSafeEqual(Buffer.from(hash(password)),Buffer.from(hash(initial)));
+    }
+    if(hashing)reject('BUSY','Espera un momento y vuelve a intentarlo.',429);
+    hashing=true;
+    try {
+      const candidate=await derive(password,saved.salt);
+      return store.get('admin:password')?.salt===saved.salt && crypto.timingSafeEqual(candidate,Buffer.from(saved.digest,'hex'));
+    } finally {hashing=false;}
+  }
+  async function mail(action,payload,id) {
+    const cfg=config();
+    const result=backendCall ? await backendCall(action,payload,id,'workflow') :
+      await postCommand(cfg.appsScriptUrl,createCommand(action,payload,id),cfg.hmacKey);
+    if(!result.ok || !result.data?.sent)throw Error('MAIL_UNAVAILABLE');
+  }
+  async function register(payload) {
+    const to=email(payload.email);
+    if(!validEmail(to))reject('INVALID_EMAIL','Escribe un correo válido.');
+    if(!await verify(payload.password))reject('DENIED','Comprueba la contraseña actual.',403);
+    store.set('admin:email',to);
+    store.set('admin:reset',null);
+    return {email:to};
+  }
+  function forgot(payload) {
+    const to=email(payload.email);
+    const now=Date.now();
+    const prior=store.get('admin:reset');
+    if(validEmail(to) && to===address() && (!prior || prior.created+60000<=now)) {
+      const token=crypto.randomBytes(32).toString('base64url');
+      const digest=hash(token);
+      store.set('admin:reset',{digest,created:now,expires:now+15*60000});
+      mail('mail.reset',{email:to,token,site:config().adminSite},'reset-'+crypto.randomUUID()).catch(()=>{
+        if(store.get('admin:reset')?.digest===digest)store.set('admin:reset',null);
+        store.set('admin:mail-error',Date.now());
+      });
+    }
+    return {accepted:true};
+  }
+  async function reset(payload) {
+    const {token,password}=payload;
+    function validate() {
+      const pending=store.get('admin:reset');
+      if(typeof token!=='string'||token.length!==43||!pending||pending.expires<=Date.now()||
+         !crypto.timingSafeEqual(Buffer.from(pending.digest),Buffer.from(hash(token))))
+        reject('LINK_INVALID','Este enlace venció o ya se usó. Solicita uno nuevo.');
+    }
+    validate();
+    if(typeof password!=='string'||password.length<12||password.length>256||!password.trim())
+      reject('WEAK_PASSWORD','Elige una contraseña de 12 a 256 caracteres.');
+    if(hashing)reject('BUSY','Espera un momento y vuelve a intentarlo.',429);
+    hashing=true;
+    try {
+      const salt=crypto.randomBytes(24).toString('hex');
+      const digest=(await derive(password,salt)).toString('hex');
+      db.exec('BEGIN IMMEDIATE');
+      try {
+        validate();
+        store.set('admin:password',{salt,digest});
+        store.set('admin:reset',null);
+        db.exec("DELETE FROM subscriptions WHERE owner IN (SELECT id FROM sessions WHERE role='admin'); DELETE FROM sessions WHERE role='admin'; COMMIT");
+      } catch(error){db.exec('ROLLBACK');throw error;}
+    } finally {hashing=false;}
+    return {changed:true};
+  }
+  function queue(booking) {
+    if(booking.status==='confirmed')db.prepare('INSERT OR IGNORE INTO booking_mail(id) VALUES(?)').run(booking.id);
+  }
+  async function flush() {
+    if(delivering)return;
+    const row=db.prepare('SELECT id,attempts FROM booking_mail WHERE sent=0 AND next_run<=? ORDER BY next_run LIMIT 1').get(Date.now());
+    if(!row)return;
+    delivering=true;
+    try {
+      await mail('mail.booking',{booking_id:row.id},'receipt-'+hash(row.id).slice(0,40));
+      db.prepare('UPDATE booking_mail SET sent=1 WHERE id=?').run(row.id);
+    } catch {
+      db.prepare('UPDATE booking_mail SET attempts=attempts+1,next_run=? WHERE id=?')
+        .run(Date.now()+Math.min(3600000,30000*2**row.attempts),row.id);
+    } finally {delivering=false;}
+  }
+  return {address,verify,register,forgot,reset,queue,flush};
+}
+module.exports={createAccount};

@@ -224,21 +224,22 @@
     const ctx = surface.getContext('2d', { alpha: true });
     if (!ctx) return;
     ctx.scale(dpr, dpr);
-    const colors = ['#1189C9', '#71CDE7', '#F8CE73', '#FFFFFF', '#1E638B'];
-    const count = width < 500 ? 64 : 104;
+    const colors = ['#03a598', '#36c6f0', '#f4a72d', '#ffe6a8', '#2458ab', '#ec6b5d'];
+    const count = width < 500 ? 94 : 158;
     const particles = Array.from({ length: count }, (_, index) => {
-      const side = index % 2 ? 0.24 : 0.76;
+      const side = index % 2 ? 0.07 : 0.93;
+      const depth = .6 + Math.random()*.65;
       return {
-        x: width * side,
+        x: width * side, depth, delay: index % 3 === 0 ? 320 : 0,
         y: Math.min(height * 0.68, height - 16),
-        vx: (Math.random() - 0.5) * 410,
-        vy: -(170 + Math.random() * 280),
-        size: 3 + Math.random() * 4,
+        vx: (side < .5 ? 1 : -1) * width * (.16 + Math.random() * .65),
+        vy: -Math.sqrt(2 * 540 * height * (.22 + Math.random() * .54)),
+        size: depth * (3 + Math.random() * 4),
         spin: (Math.random() - 0.5) * 12,
         rotation: Math.random() * Math.PI * 2,
         color: colors[index % colors.length],
         phase: Math.random() * Math.PI,
-        shape: index % 4 === 0 ? 'circle' : 'ribbon',
+        shape: index % 6 === 0 ? 'star' : index % 4 === 0 ? 'circle' : 'ribbon',
       };
     });
     canvas = surface;
@@ -258,9 +259,11 @@
       const delta = Math.min((timestamp - previous) / 1000, 0.035);
       previous = timestamp;
       ctx.clearRect(0, 0, width, height);
-      ctx.globalAlpha = Math.min(1, Math.max(0, (1800 - elapsed) / 500));
+      ctx.globalAlpha = Math.min(1, Math.max(0, (2400 - elapsed) / 500));
       for (const p of particles) {
-        p.vy += 450 * delta;
+        if (elapsed < p.delay) continue;
+        p.vy += 540 * delta;
+        p.x += Math.cos(elapsed / 120 + p.phase) * 30 * delta;
         p.vx *= Math.exp(-0.9 * delta);
         p.x += p.vx * delta;
         p.y += p.vy * delta;
@@ -269,7 +272,13 @@
         ctx.translate(p.x, p.y);
         ctx.rotate(p.rotation);
         ctx.fillStyle = p.color;
-        if (p.shape === 'circle') {
+        if (p.shape === 'star') {
+          const r=p.size*(1+.22*Math.sin(elapsed/90+p.phase));
+          ctx.beginPath();ctx.moveTo(0,-r);
+          ctx.quadraticCurveTo(0,0,r,0);ctx.quadraticCurveTo(0,0,0,r);
+          ctx.quadraticCurveTo(0,0,-r,0);ctx.quadraticCurveTo(0,0,0,-r);
+          ctx.fill();
+        } else if (p.shape === 'circle') {
           ctx.beginPath();
           ctx.arc(0, 0, p.size * 0.45, 0, Math.PI * 2);
           ctx.fill();
@@ -282,7 +291,7 @@
           );
         ctx.restore();
       }
-      if (elapsed >= 1800) {
+      if (elapsed >= 2400) {
         stopBurst();
         return;
       }

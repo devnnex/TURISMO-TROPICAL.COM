@@ -32,6 +32,8 @@
    window.dispatchEvent(new CustomEvent('tt:booking-confirmed',{detail}));
   if (type === 'request.created' && admin && current?.role === 'admin')
    window.dispatchEvent(new CustomEvent('tt:request-created',{detail}));
+  if (type === 'booking.change_requested' && admin && current?.role === 'admin')
+   window.dispatchEvent(new CustomEvent('tt:booking-change-requested',{detail}));
  }
  function streamWithSession(){
   const abort=new AbortController();
@@ -61,7 +63,7 @@
   if(appSession){events=streamWithSession();return;}
   if (!window.EventSource || location.hostname.endsWith('.trycloudflare.com')) return;
   events = new EventSource(endpoint('/api/events'),{withCredentials:true});
-  for (const type of ['update','chat.delta','chat.preview','chat.failed','booking.confirmed','request.created']) {
+  for (const type of ['update','chat.delta','chat.preview','chat.failed','booking.confirmed','request.created','booking.change_requested']) {
    events.addEventListener(type,event=>{
     try { displayEvent(type,JSON.parse(event.data)); }
     catch { TT.sync.pollNow(); }
@@ -80,7 +82,7 @@
  }
  window.TT_REMOTE={enabled:false,state:explicitDemo?'demo':'connecting',get role(){return current?.role||'client';},sessionHeaders,get recoveryEmail(){return current?.recoveryEmail||'';},async saveRecovery(fields){const data=await request('/api/admin/recovery-email',fields);current.recoveryEmail=data.email;},async login(form){try{const fields=new FormData(form);const data=await request('/api/admin/login',{username:fields.get('username'),password:fields.get('pin'),appSession:!!api});form.reset();remember(data.appSession);applySession({...current,...data,appSession:data.appSession,connected:true});document.getElementById('loginError').hidden=true;}catch(error){const el=document.getElementById('loginError');el.textContent=error.message;el.hidden=false;}},async logout(){await request('/api/admin/logout',{});remember('');events?.close();TT.sync.configure({enabled:false});window.TTAdmin?.setAuth(false);clearScope();localStorage.removeItem('turismo-tropical:admin:v1');location.reload();}};
  window.addEventListener('tt:gateway-events',e=>{for(const item of e.detail||[])displayEvent(item.type,item.detail);});
- window.addEventListener('tt:open-booking',event=>{if(!admin||current?.role!=='admin')return;const b=(TT.read().bookings||[]).find(r=>r.id===event.detail?.booking_id);if(!b){TT.toast('El detalle aún se está sincronizando. Inténtalo en unos segundos.','info');return;}const esc=TT.esc;const total=new Intl.NumberFormat('es-CO',{style:'currency',currency:b.currency||'COP'}).format(Number(b.total_minor||0)/100);TT.modal('Reserva '+(b.reference||b.id),`<dl class="details-grid"><div><dt>Destino</dt><dd>${esc(b.destination||'Por revisar')}</dd></div><div><dt>Estado</dt><dd>${esc(b.status==='confirmed'?'Confirmada internamente':b.status)}</dd></div><div><dt>Salida</dt><dd>${esc(b.departure_date||'')} · ${esc(b.origin||'')}</dd></div><div><dt>Viajeros</dt><dd>${esc(b.travelers||'')}</dd></div><div><dt>Total</dt><dd>${esc(total)}</dd></div><div><dt>Referencia</dt><dd>${esc(b.reference||b.id)}</dd></div></dl><p class="form-note">El pago y la emisión con proveedores se gestionan por separado.</p>`);});
+ window.addEventListener('tt:open-booking',event=>{if(!admin||current?.role!=='admin')return;const b=(TT.read().bookings||[]).find(r=>r.id===event.detail?.booking_id);if(!b){TT.toast('El detalle aún se está sincronizando. Inténtalo en unos segundos.','info');return;}const esc=TT.esc;const total=new Intl.NumberFormat('es-CO',{style:'currency',currency:b.currency||'COP'}).format(Number(b.total_minor||0)/100);const request=event.detail?.changeRequest;const contact=(TT.read().customers||[]).find(c=>c.id===b.customer_id);const labels={cancel:'cancelar',reschedule:'reprogramar',modify:'modificar'};const followup=request?`<section class="info-card"><strong>El cliente solicita ${esc(labels[request.action]||'modificar')} esta reserva</strong><p>Referencia ${esc(request.reference||b.reference||b.id)}. La solicitud está pendiente: no se ha aplicado ningún cambio. Ponte en contacto con el cliente.</p>${contact?`<p><strong>${esc(contact.name||'Cliente')}</strong><br>${esc(contact.email||'Sin correo')} · ${esc(contact.phone||'Sin teléfono')}</p>`:''}</section>`:'';TT.modal('Reserva '+(b.reference||b.id),`${followup}<dl class="details-grid"><div><dt>Destino</dt><dd>${esc(b.destination||'Por revisar')}</dd></div><div><dt>Estado</dt><dd>${esc(b.status==='confirmed'?'Confirmada internamente':b.status)}</dd></div><div><dt>Salida</dt><dd>${esc(b.departure_date||'')} · ${esc(b.origin||'')}</dd></div><div><dt>Viajeros</dt><dd>${esc(b.travelers||'')}</dd></div><div><dt>Total</dt><dd>${esc(total)}</dd></div><div><dt>Referencia</dt><dd>${esc(b.reference||b.id)}</dd></div></dl><p class="form-note">El pago y la emisión con proveedores se gestionan por separado.</p>`);});
  if(admin&&!explicitDemo) {
    window.TTAccount?.init(request);
    document.querySelector('.demo-login').hidden=true;

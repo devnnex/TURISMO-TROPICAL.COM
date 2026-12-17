@@ -1,6 +1,6 @@
 /* Cache app assets only. Never cache API responses, credentials or private records. */
 'use strict';
-const TT_CACHE = 'turismo-tropical-shell-v11';
+const TT_CACHE = 'turismo-tropical-shell-v12';
 const TT_SCOPE = self.registration.scope;
 const TT_ASSETS = [
   'index.html',
@@ -151,6 +151,19 @@ function ttVerifiedBooking(value) {
         createdAt:new Date().toISOString(), read:false, systemShown:false,
       };
     }
+  const change=value?.change_request;
+  if (value?.source==='backend' && value?.committed===true && change &&
+    typeof change.id==='string' && /^[A-Za-z0-9][A-Za-z0-9_.:@-]{0,159}$/.test(change.id) &&
+    ['cancel','reschedule','modify'].includes(change.action) &&
+    typeof change.conversation_id==='string' && /^[A-Za-z0-9][A-Za-z0-9_.:@-]{0,159}$/.test(change.conversation_id) &&
+    typeof change.verified==='boolean' && (!change.verified || typeof change.booking_id==='string' && !!change.booking_id)) {
+    return {
+      key:'booking.change_requested:'+change.id,changeRequestId:change.id,changeAction:change.action,
+      bookingId:change.booking_id||'',conversationId:change.conversation_id,
+      reference:String(change.reference||'').slice(0,100)||'Sin referencia',verified:change.verified,
+      createdAt:new Date().toISOString(),read:false,systemShown:false,
+    };
+  }
   const booking = value?.booking;
   if (
     value?.committed !== true ||
@@ -225,6 +238,7 @@ async function ttDisplayBooking(value) {
       type: 'TT_NOTIFICATION_RECEIVED',
       key: notice.key,
       request: notice.requestId ? {id:notice.requestId,version:1} : undefined,
+      change_request: notice.changeRequestId ? {id:notice.changeRequestId,action:notice.changeAction,booking_id:notice.bookingId,reference:notice.reference==='Sin referencia'?'':notice.reference,conversation_id:notice.conversationId,verified:notice.verified} : undefined,
       booking: notice.requestId ? undefined : {
         id: notice.bookingId,
         reference: notice.reference,
@@ -239,15 +253,19 @@ async function ttDisplayBooking(value) {
   if (!(await ttPreferenceEnabled())) return false;
   if (!(await ttClaimDisplay(notice))) return false;
   // Keep names, emails and payment details off the device lock screen.
-  await self.registration.showNotification(notice.requestId ? 'Nueva solicitud de viaje' : 'Nueva reserva confirmada', {
-    body: notice.requestId ? 'Abre la agencia para consultar los detalles del viaje.' : `Turismo Tropical · ${notice.reference}. Abre la agencia para ver los detalles.`,
+  const changeLabels={cancel:'cancelar',reschedule:'reprogramar',modify:'modificar'};
+  const title=notice.changeRequestId?`Cliente solicita ${changeLabels[notice.changeAction]||'modificar'}`:notice.requestId?'Nueva solicitud de viaje':'Nueva reserva confirmada';
+  const body=notice.changeRequestId?`Reserva ${notice.reference}. Abre Turismo Tropical para contactar al cliente.`:notice.requestId?'Abre la agencia para consultar los detalles del viaje.':`Turismo Tropical · ${notice.reference}. Abre la agencia para ver los detalles.`;
+  await self.registration.showNotification(title, {
+    body,
     icon: new URL('assets/icon-192.png', TT_SCOPE).href,
     badge: new URL('assets/icon-192.png', TT_SCOPE).href,
     tag: notice.key,
     renotify: false,
     data: {
       request_id: notice.requestId,
-      url: notice.requestId ? new URL('admin.html#requests',TT_SCOPE).href : new URL(`admin.html#requests?booking=${encodeURIComponent(notice.bookingId)}`, TT_SCOPE).href,
+      change_request: notice.changeRequestId?{id:notice.changeRequestId,action:notice.changeAction,booking_id:notice.bookingId,reference:notice.reference==='Sin referencia'?'':notice.reference,conversation_id:notice.conversationId,verified:notice.verified}:undefined,
+      url: notice.changeRequestId?(notice.verified?new URL('admin.html#requests',TT_SCOPE).href:new URL('admin.html#conversations',TT_SCOPE).href):notice.requestId ? new URL('admin.html#requests',TT_SCOPE).href : new URL(`admin.html#requests?booking=${encodeURIComponent(notice.bookingId)}`, TT_SCOPE).href,
       booking_id: notice.bookingId,
       key: notice.key,
     },
@@ -261,7 +279,7 @@ self.addEventListener('push', (event) => {
   } catch {
     return;
   }
-  if (!['booking.confirmed','request.created'].includes(value?.type)) return;
+  if (!['booking.confirmed','request.created','booking.change_requested'].includes(value?.type)) return;
   event.waitUntil(ttDisplayBooking(value).catch(() => {}));
 });
 self.addEventListener('message', (event) => {
@@ -270,7 +288,8 @@ self.addEventListener('message', (event) => {
 });
 self.addEventListener('notificationclick', (event) => {
   event.notification.close();
-  const target = new URL('admin.html#requests', TT_SCOPE);
+  const change=event.notification.data?.change_request;
+  const target = new URL(change&&!change.verified?'admin.html#conversations':'admin.html#requests', TT_SCOPE);
   event.waitUntil(
     self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then(async (clients) => {
       const existing = clients.find(
@@ -284,6 +303,7 @@ self.addEventListener('notificationclick', (event) => {
           type: 'TT_OPEN_NOTIFICATION',
           request_id: event.notification.data?.request_id,
           booking_id: event.notification.data?.booking_id || '',
+          change_request: change,
           key: event.notification.data?.key || '',
         });
         return;

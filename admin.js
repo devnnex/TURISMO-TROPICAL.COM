@@ -40,6 +40,13 @@
   window.addEventListener('tt:open-request', event => {
     if (authenticated()) openRequest(event.detail.id);
   });
+  window.addEventListener('tt:open-conversation', event => {
+    if (!authenticated() || typeof event.detail?.id !== 'string') return;
+    selectedConversation=event.detail.id;
+    if (location.hash!=='#conversations') location.hash='conversations';
+    renderRoute();
+    $('#conversationWorkspace')?.classList.add('detail-open');
+  });
   function requestRows(requests){
     const bookings = new Map((read().bookings || []).map(booking => [booking.id,booking]));
     return requests.map(r=>`<tr><td>${personHTML(r.name,r.id)}</td><td><strong>${esc(r.destination)}</strong><small>${section(r.section).title}</small></td><td>${date(r.date)}</td><td>${badge(r.status)}</td><td>${paymentBadge(bookings.get(r.bookingId))}</td><td><button class="table-action" data-open-request="${esc(r.id)}" aria-label="Ver solicitud ${esc(r.id)}">${icon('arrow-up-right')}</button></td></tr>`).join('');}

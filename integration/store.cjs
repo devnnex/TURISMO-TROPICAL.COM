@@ -43,7 +43,7 @@ class Store{
  removeSubscription(endpoint,owner){if(owner)this.db.prepare('DELETE FROM subscriptions WHERE endpoint=? AND owner=?').run(endpoint,owner);else this.db.prepare('DELETE FROM subscriptions WHERE endpoint=?').run(endpoint);}
  pushWasSent(key){return !!this.db.prepare('SELECT k FROM pushes WHERE k=?').get(key);}
  markPushSent(key){this.db.prepare('INSERT OR IGNORE INTO pushes VALUES(?,?)').run(key,new Date().toISOString());}
- queuePush(detail){const key=detail.request?'request:'+detail.request.id:detail.booking.id+':'+detail.booking.version;this.db.prepare('INSERT OR IGNORE INTO push_jobs(k,data) VALUES(?,?)').run(key,JSON.stringify(detail));}
+ queuePush(detail){const key=detail.change_request?'change:'+detail.change_request.id:detail.request?'request:'+detail.request.id:detail.booking.id+':'+detail.booking.version;this.db.prepare('INSERT OR IGNORE INTO push_jobs(k,data) VALUES(?,?)').run(key,JSON.stringify(detail));}
  pendingPush(){return this.db.prepare("SELECT * FROM push_jobs WHERE status='pending' AND next_run<=? ORDER BY rowid LIMIT 2").all(Date.now()).map(r=>({...r,data:JSON.parse(r.data)}));}
  finishPush(key,failed){if(!failed)this.db.prepare("UPDATE push_jobs SET status='completed' WHERE k=?").run(key);else this.db.prepare("UPDATE push_jobs SET attempts=attempts+1,next_run=?,status=CASE WHEN attempts>=7 THEN 'failed' ELSE 'pending' END WHERE k=?").run(Date.now()+30000,key);}
  enqueueWhatsApp(eventId,payload){return this.db.prepare("INSERT OR IGNORE INTO whatsapp_inbox(event_id,payload,created_at) VALUES(?,?,?)").run(eventId,JSON.stringify(payload),new Date().toISOString()).changes>0;}

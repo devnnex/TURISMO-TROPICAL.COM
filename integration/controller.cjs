@@ -86,7 +86,7 @@ class Controller{
   return update;
  }
  usesBuffer(section){return section==='inspiration'||!!this.config().streamChat;}
- saveAdvice(job,message,handoff=false) {
+ saveAdvice(job,message,handoff=false,ownerAlert=null) {
   const {owner,conversation_id:id}=job;
   const current=this.assertConversation(owner,id);
   const messages=[...current.messages.filter(m=>m.id!==message.id),message];
@@ -104,9 +104,16 @@ class Controller{
    for (const recipient of [owner,'__owners__']) {
     this.store.emit(recipient,'update',{updates:[update]},'advice:'+recipient+':'+job.id,recipient==='__owners__');
    }
+   if (ownerAlert?.change_request?.id) {
+    const alertKey='owners:booking.change_requested:'+ownerAlert.change_request.id;
+    if (this.store.emit('__owners__','booking.change_requested',ownerAlert,alertKey,true))
+     this.store.queuePush(ownerAlert);
+   }
    db.exec('COMMIT');
   } catch(error) {db.exec('ROLLBACK');throw error;}
   for (const recipient of [owner,'__owners__']) this.onEvent(recipient,'update',{updates:result.data.updates});
+  if (ownerAlert?.change_request?.id)
+   this.onEvent('__owners__','booking.change_requested',ownerAlert);
   return result;
  }
  async syncAdvice() {

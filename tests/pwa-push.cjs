@@ -106,6 +106,17 @@ function subscription(token = 'test') {
   assert.equal(sent.at(-1).payload.type,'request.created');
   assert(!JSON.stringify(sent.at(-1).payload).includes('Private'));
   assert.equal((await service.sendRequest(lead)).duplicates,1);
+  const changeNotice={source:'backend',committed:true,change_request:{id:'change-request-one',action:'cancel',booking_id:'booking-one',reference:'TT-BOOKING1',conversation_id:'conversation-one',verified:true,name:'Private Name',email:'private@example.com'}};
+  assert.equal((await service.sendChangeRequest({...changeNotice,source:'model'})).accepted,false);
+  assert.equal((await service.sendChangeRequest(changeNotice)).sent,1);
+  assert.equal(sent.at(-1).payload.type,'booking.change_requested');
+  assert.equal(sent.at(-1).payload.change_request.action,'cancel');
+  assert.equal(sent.at(-1).payload.change_request.reference,'TT-BOOKING1');
+  assert(!JSON.stringify(sent.at(-1).payload).includes('Private Name'));
+  assert(!JSON.stringify(sent.at(-1).payload).includes('private@example.com'));
+  assert.equal((await service.sendChangeRequest(changeNotice)).duplicates,1);
+  assert.equal((await service.sendChangeRequest({...changeNotice,change_request:{...changeNotice.change_request,verified:true,booking_id:''}})).accepted,false);
+  console.log('PASS Verified booking change requests send an owner alert with no customer PII and deduplicate');
   const expired = createPushService({
     keysPath: keyPath,
     subject: 'mailto:owner@example.com',

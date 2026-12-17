@@ -203,6 +203,31 @@ async function test() {
     assert(await page.locator('.notification-badge').isHidden());
     await page.locator('[data-close-modal]').first().click();
     pass('Verified reservations appear in the inbox and read state clears the badge');
+    const changeNotice={source:'backend',committed:true,change_request:{id:'change-request-one',action:'reschedule',booking_id:'booking-verified',reference:'TT-VERIFIED',conversation_id:'conversation-one',verified:true}};
+    await page.evaluate((notice)=>{
+      window.__openedChange=null;
+      window.addEventListener('tt:open-booking',event=>window.__openedChange=event.detail,{once:true});
+      return TTNotifications.receive(notice);
+    },changeNotice);
+    await page.waitForFunction(()=>window.__workerMessages.some(message=>message.change_request?.id==='change-request-one'));
+    await page.locator('#notificationsButton').click();
+    const changeButton=page.locator('[data-change-notice="change-request-one"]');
+    await changeButton.waitFor();
+    assert((await changeButton.evaluate(el=>el.closest('.notification-inbox-item').textContent)).includes('reprogramar'));
+    await changeButton.click();
+    await page.waitForFunction(()=>window.__openedChange?.changeRequest?.action==='reschedule');
+    assert.equal(await page.evaluate(()=>window.__openedChange.booking_id),'booking-verified');
+    pass('Booking change requests appear in the owner inbox and open the verified reservation');
+    const unresolved={source:'backend',committed:true,change_request:{id:'change-request-unresolved',action:'cancel',booking_id:'',reference:'Sin referencia',conversation_id:'conversation-unresolved',verified:false}};
+    await page.evaluate((notice)=>{
+      window.__openedConversation=null;
+      window.addEventListener('tt:open-conversation',event=>window.__openedConversation=event.detail,{once:true});
+      return TTNotifications.receive(notice);
+    },unresolved);
+    await page.locator('#notificationsButton').click();
+    await page.locator('[data-change-notice="change-request-unresolved"]').click();
+    await page.waitForFunction(()=>window.__openedConversation?.id==='conversation-unresolved');
+    pass('An unresolved booking change alert opens its customer conversation without exposing personal data');
     const page2 = await context.newPage();
     await page2.goto(base + '/admin.html');
     await page2.waitForFunction(() => TTNotifications.getState().ready);
@@ -210,6 +235,7 @@ async function test() {
       ...valid,
       booking: { ...valid.booking, id: 'booking-concurrent', reference: 'TT-CONCURRENT' },
     };
+    const priorForwards=await page.evaluate(()=>window.__workerMessages.length);
     await Promise.all([
       page.evaluate((v) => TTNotifications.receive(v), concurrent),
       page2.evaluate((v) => TTNotifications.receive(v), concurrent),
@@ -217,7 +243,7 @@ async function test() {
     const forwards =
       (await page.evaluate(() => window.__workerMessages.length)) +
       (await page2.evaluate(() => window.__workerMessages.length));
-    assert.equal(forwards, 1);
+    assert.equal(forwards-priorForwards, 1);
     pass('Atomic IndexedDB claims deduplicate concurrent delivery to two admin tabs');
     await context.close();
     const granted = await contextFor({ initialPermission: 'granted', configured: true }),

@@ -154,6 +154,19 @@
         createdAt:new Date().toISOString(), read:false, systemShown:false,
       };
     }
+    const change=detail?.change_request;
+    if (detail?.source==='backend' && detail?.committed===true && change &&
+      typeof change.id==='string' && /^[A-Za-z0-9][A-Za-z0-9_.:@-]{0,159}$/.test(change.id) &&
+      ['cancel','reschedule','modify'].includes(change.action) &&
+      typeof change.conversation_id==='string' && typeof change.verified==='boolean' &&
+      (!change.verified || typeof change.booking_id==='string' && !!change.booking_id)) {
+      return {
+        key:'booking.change_requested:'+change.id,changeRequestId:change.id,
+        changeAction:change.action,bookingId:change.booking_id||'',conversationId:change.conversation_id,
+        verified:change.verified,reference:String(change.reference||'').slice(0,100)||'Sin referencia',
+        createdAt:new Date().toISOString(),read:false,systemShown:false,
+      };
+    }
     const b = detail?.booking;
     if (
       detail?.source !== 'backend' ||
@@ -183,7 +196,8 @@
     const inserted = await remember(notice);
     await readInbox();
     if (!inserted) return { accepted: true, duplicate: true };
-    const title = notice.requestId ? 'Nueva solicitud de viaje' : 'Nueva reserva confirmada';
+    const changeLabels={cancel:'cancelar',reschedule:'reprogramar',modify:'modificar'};
+    const title = notice.changeRequestId ? `Solicitud para ${changeLabels[notice.changeAction]||'modificar'} una reserva` : notice.requestId ? 'Nueva solicitud de viaje' : 'Nueva reserva confirmada';
     const announcement = document.getElementById('notificationLiveAnnouncement');
     if (announcement) announcement.textContent = `${title}, referencia ${notice.reference}.`;
     if (!document.getElementById('adminShell')?.hidden)
@@ -194,6 +208,7 @@
       sw?.active?.postMessage({
         type: 'TT_SHOW_BOOKING_NOTIFICATION',
         request: notice.requestId ? {id:notice.requestId,version:1} : undefined,
+        change_request: notice.changeRequestId ? {id:notice.changeRequestId,action:notice.changeAction,booking_id:notice.bookingId,reference:notice.reference==='Sin referencia'?'':notice.reference,conversation_id:notice.conversationId,verified:notice.verified} : undefined,
         booking: notice.requestId ? undefined : {
           id: notice.bookingId,
           reference: notice.reference,
@@ -470,7 +485,7 @@
     TT.modal(
       'Nuevas historias por acompañar.',
       items.length
-        ? `<div class="notification-inbox-list">${items.map((record) => `<article class="notification-inbox-item">${icon('ticket')}<div><h3>${record.requestId?'Solicitud de viaje':'Reserva confirmada'} · ${escape(record.reference)}</h3>${record.destination ? `<p>${escape(record.destination)}</p>` : ''}<time>${escape(new Intl.DateTimeFormat('es-CO', { dateStyle: 'medium', timeStyle: 'short', timeZone: 'America/Bogota' }).format(new Date(record.createdAt)))}</time><button class="text-link" data-booking-notice="${escape(record.bookingId || '')}" data-request-notice="${escape(record.requestId || '')}">Ver en la agencia ${icon('arrow-right')}</button></div></article>`).join('')}</div><div class="notification-inbox-controls"><a href="#requests" class="text-link" data-close-modal>Ver todas las solicitudes ${icon('arrow-right')}</a><button class="text-link" id="notificationPreferences">Preferencias de avisos</button></div>`
+        ? `<div class="notification-inbox-list">${items.map((record) => {const change=!!record.changeRequestId;const action={cancel:'cancelar',reschedule:'reprogramar',modify:'modificar'}[record.changeAction]||'modificar';return `<article class="notification-inbox-item">${icon('ticket')}<div><h3>${change?`Cliente solicita ${action}`:record.requestId?'Solicitud de viaje':'Reserva confirmada'} · ${escape(record.reference)}</h3>${change?'<p>La reserva sigue sin cambios. El equipo debe contactar al cliente.</p>':record.destination ? `<p>${escape(record.destination)}</p>` : ''}<time>${escape(new Intl.DateTimeFormat('es-CO', { dateStyle: 'medium', timeStyle: 'short', timeZone: 'America/Bogota' }).format(new Date(record.createdAt)))}</time><button class="text-link" data-booking-notice="${escape(record.bookingId || '')}" data-request-notice="${escape(record.requestId || '')}" data-change-notice="${escape(record.changeRequestId || '')}" data-conversation-notice="${escape(record.conversationId || '')}" data-change-action="${escape(record.changeAction || '')}" data-change-reference="${escape(record.reference || '')}" data-change-verified="${record.verified===true}">Ver en la agencia ${icon('arrow-right')}</button></div></article>`}).join('')}</div><div class="notification-inbox-controls"><a href="#requests" class="text-link" data-close-modal>Ver todas las solicitudes ${icon('arrow-right')}</a><button class="text-link" id="notificationPreferences">Preferencias de avisos</button></div>`
         : `<div class="notification-empty">${icon('bell')}<strong>Todo listo para una próxima historia.</strong>Aquí verás las nuevas solicitudes y reservas confirmadas.</div><div class="notification-inbox-controls"><a href="#requests" class="text-link" data-close-modal>Ver solicitudes ${icon('arrow-right')}</a><button class="text-link" id="notificationPreferences">Preferencias de avisos</button></div>`,
       'NOTIFICACIONES DE LA AGENCIA',
     );
@@ -478,6 +493,17 @@
       button.addEventListener('click', () => {
         TT.closeModal();
         location.hash = 'requests';
+        if (button.dataset.changeNotice) {
+          const changeRequest={action:button.dataset.changeAction,reference:button.dataset.changeReference,verified:button.dataset.changeVerified==='true'};
+          if (button.dataset.changeVerified==='true' && button.dataset.bookingNotice) {
+            location.hash='requests';
+            window.dispatchEvent(new CustomEvent('tt:open-booking',{detail:{booking_id:button.dataset.bookingNotice,changeRequest}}));
+          } else {
+            location.hash='conversations';
+            window.dispatchEvent(new CustomEvent('tt:open-conversation',{detail:{id:button.dataset.conversationNotice,changeRequest}}));
+          }
+          return;
+        }
         if (button.dataset.requestNotice) {
           window.dispatchEvent(new CustomEvent('tt:open-request',{detail:{id:button.dataset.requestNotice}}));
           return;
@@ -578,6 +604,7 @@
   };
   window.addEventListener('tt:request-created', event => receive(event.detail));
   window.addEventListener('tt:booking-confirmed', (event) => receive(event.detail));
+  window.addEventListener('tt:booking-change-requested', event => receive(event.detail));
   window.addEventListener('tt:pwa-installable', render);
   window.addEventListener('tt:pwa-installed', render);
   window.addEventListener('focus', refreshPermission);
@@ -604,6 +631,17 @@
       location.hash = 'requests';
       if (event.data.request_id) {
         window.dispatchEvent(new CustomEvent('tt:open-request',{detail:{id:event.data.request_id}}));
+        return;
+      }
+      if (event.data.change_request) {
+        const change=event.data.change_request;
+        if (change.verified===true && change.booking_id) {
+          location.hash='requests';
+          window.dispatchEvent(new CustomEvent('tt:open-booking',{detail:{booking_id:change.booking_id,changeRequest:change}}));
+        } else {
+          location.hash='conversations';
+          window.dispatchEvent(new CustomEvent('tt:open-conversation',{detail:{id:change.conversation_id,changeRequest:change}}));
+        }
         return;
       }
       window.dispatchEvent(

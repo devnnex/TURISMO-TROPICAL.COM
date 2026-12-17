@@ -283,6 +283,23 @@ function createPushService({ keysPath, subject, store, sendNotification } = {}) 
     });
     return deliverToOwners('request:' + id, 1, payload);
   }
+  async function sendChangeRequest(detail) {
+    const request=detail?.change_request;
+    if (detail?.committed!==true || detail.source!=='backend' || !request ||
+      !['cancel','reschedule','modify'].includes(request.action) ||
+      typeof request.verified!=='boolean')
+      return {accepted:false,sent:0};
+    const id=identifier(request.id,'change_request_id');
+    const conversationId=identifier(request.conversation_id,'conversation_id');
+    const bookingId=request.booking_id?identifier(request.booking_id,'booking_id'):'';
+    if (request.verified && !bookingId) return {accepted:false,sent:0};
+    const reference=typeof request.reference==='string'?request.reference.slice(0,100):'';
+    const payload=JSON.stringify({
+      type:'booking.change_requested',committed:true,source:'backend',
+      change_request:{id,action:request.action,booking_id:bookingId,reference,conversation_id:conversationId,verified:request.verified},
+    });
+    return deliverToOwners('change:'+id,1,payload);
+  }
   async function deliverToOwners(id, version, payload) {
     const rows = (await list()).filter(
       (row) => typeof row.owner_id === 'string' && row.owner_id && typeof row.endpoint === 'string',
@@ -307,6 +324,6 @@ function createPushService({ keysPath, subject, store, sendNotification } = {}) 
     await Promise.all(Array.from({ length: Math.min(4, rows.length) }, worker));
     return summary;
   }
-  return Object.freeze({ publicKey: keys.publicKey, subscribe, unsubscribe, sendBooking, sendRequest });
+  return Object.freeze({ publicKey: keys.publicKey, subscribe, unsubscribe, sendBooking, sendRequest, sendChangeRequest });
 }
 module.exports = { createPushService, validateSubscription, validEndpoint };

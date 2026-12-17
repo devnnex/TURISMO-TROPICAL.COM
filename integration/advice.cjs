@@ -26,6 +26,31 @@ function needsOperation(message, section, dialog) {
     && ['national','international','getaways'].includes(section);
 }
 
+function bookingChangeAction(message, hasBookingContext = false) {
+  const text = fold(String(message || '')).trim();
+  if (!text) return null;
+  const verbs = /\b(cancel\w*|anul\w*|elimin\w*|borr\w*|reprogram\w*|reagend\w*|aplaz\w*|pospon\w*|modific\w*|edit\w*|cambi\w*|mover\w*|reschedul\w*|chang\w*)\b/;
+  const match = text.match(verbs);
+  if (!match) return null;
+  const verb = match[0];
+  const before = text.slice(0, match.index).trim();
+  if (/^(?:no|nunca)\s+(?:cancel\w*|anul\w*|elimin\w*|borr\w*|reprogram\w*|reagend\w*|aplaz\w*|pospon\w*|modific\w*|edit\w*|cambi\w*|mover\w*|reschedul\w*|chang\w*)\b/.test(text) ||
+      /\b(?:no|nunca)\s+(?:(?:quiero|quisiera|deseo|necesito|solicito)(?:\s+que)?|(?:la|lo|las|los|se|me)|vayas? a|quieras?)(?:\s+(?:se|la|lo|las|los|le|les))?$/.test(before)) return null;
+  const question=text.replace(/^[¿¡?\s]+/,'');
+  if (/^(?:si|en caso de|que pasa si|como|que|cual|cuanto|cuando|donde|es posible|se puede|puedo|what if|how do i|can i)\b/.test(question) ||
+      /\b(quiero saber|quisiera saber|me gustaria saber|necesito saber|dime como|puedes explicar|me explicas|what is|how can i)\b/.test(text)) return null;
+
+  const direct = /^(?:por favor\s+)?(?:cancel\w*|anul\w*|elimin\w*|borr\w*|reprogram\w*|reagend\w*|aplaz\w*|pospon\w*|modific\w*|edit\w*|cambi\w*|mover\w*|reschedul\w*|chang\w*)\b/.test(text);
+  const requested = /\b(quiero|quisiera|deseo|necesito|solicito|requiero|por favor|ayudame|me gustaria|puedes|podrias|voy a tener que|i want|i need|please)\b/.test(text);
+  const context = hasBookingContext || /\b(reserva|reservacion|viaje|plan|salida|fecha|itinerario|booking|trip)\b|\btt-[a-f0-9]{10}\b/.test(text);
+  const cancellation = /^cancel|^anul|^elimin|^borr/.test(verb);
+  const rescheduling = /^reprogram|^reagend|^aplaz|^pospon|^reschedul/.test(verb) || (/^cambi|^mover|^chang/.test(verb) && /\b(fecha|dia|salida|date|departure)\b/.test(text));
+  const action=cancellation?'cancel':rescheduling?'reschedule':'modify';
+  if (!direct && !requested) return null;
+  if (!context && !(requested && action!=='modify')) return null;
+  return action;
+}
+
 function planAdvice(job, controller) {
   const {owner,conversation_id:id,body} = job;
   const conversation = controller.assertConversation(owner,id);
@@ -33,15 +58,25 @@ function planAdvice(job, controller) {
   if (!(index >= 0)) return null;
   const last = conversation.messages[index];
   const dialog = controller.dialog(owner,id);
-  if (needsOperation(last.text,body.section,dialog)) return null;
   const profile = controller.profile(owner);
   const clean = text => controller.sanitize(text,profile);
   const message = clean(last.text);
   const code=last.text.match(/\bTT-[a-f0-9]{10}\b/i)?.[0].toUpperCase();
   const bookings=controller.store.list(owner,'bookings');
-  const matched=bookings.find(b=>code ? b.reference===code : b.id===dialog.booking_id || b.reference===dialog.lookup_reference);
+  const byReference=code&&bookings.find(b=>String(b.reference||'').toUpperCase()===code);
+  const byDialog=bookings.find(b=>b.id===dialog.booking_id || b.reference===dialog.lookup_reference);
+  const onlyBooking=!code&&!byDialog&&bookings.length===1?bookings[0]:null;
+  const matched=code?byReference:(byDialog||onlyBooking);
   const booking=matched ? {reference:matched.reference,destination:matched.destination,departure:matched.departure_date,
     status:matched.status,travelers:matched.travelers} : null;
+  const changeAction=bookingChangeAction(last.text,!!(dialog.booking_id||dialog.lookup_reference||dialog.pending_booking_id));
+  if (changeAction) {
+    const changeRequest={id:'change-'+createHash('sha256').update(job.id).digest('hex').slice(0,32),action:changeAction,
+      booking_id:matched?.id||'',reference:matched?.reference||code||'',conversation_id:id,verified:!!matched};
+    const memory=extractDiscovery(message,dialog.discovery||{});
+    return {changeRequest,changeMemory:memory,booking,context:{changeRequest}};
+  }
+  if (needsOperation(last.text,body.section,dialog)) return null;
   const handoff=!!(code || matched) && /cancel|elimin|borrar|editar|modific|cambiar|reprogram|anular/i.test(last.text);
   const memory = extractDiscovery(message,dialog.discovery || {});
   const history = conversation.messages.slice(0,index).slice(-14).map(m => ({
@@ -97,6 +132,22 @@ async function readAdvice(response, publish) {
 }
 
 async function runAdvice({job,controller,store,config,fetchWorkflow,publish,contexts,plan}) {
+  if (plan.changeRequest) {
+    const request=plan.changeRequest;
+    const label=request.action==='cancel'?'cancelación':request.action==='reschedule'?'reprogramación':'modificación';
+    const identified=request.verified&&request.reference;
+    const reference=request.reference ? ` ${request.reference}` : '';
+    const text=identified
+      ? `Recibí tu solicitud para la ${label} de la reserva${reference}. Ya avisé al equipo para que se comunique contigo. La reserva sigue sin cambios; la gestión aún no se ha realizado.`
+      : `Recibí tu solicitud de ${label}${reference}. Ya avisé al equipo para identificar la reserva y contactarte. Todavía no se ha realizado ningún cambio.${request.reference?'':' ¿Me compartes el código de reserva?'}`;
+    const dialog=controller.dialog(job.owner,job.conversation_id);
+    if (request.reference) dialog.lookup_reference=request.reference;
+    dialog.discovery=plan.changeMemory;
+    controller.saveDialog(job.owner,job.conversation_id,dialog);
+    return controller.saveAdvice(job,{id:'reply-'+createHash('sha256').update(job.id).digest('hex').slice(0,40),role:'assistant',at:new Date().toISOString(),text},true,{
+      committed:true,source:'backend',change_request:request,
+    });
+  }
   const url = new URL(config().n8nUrl);
   url.pathname = '/webhook/turismo-tropical-stream-v1';
   const id = 'reply-'+createHash('sha256').update(job.id).digest('hex').slice(0,40);
@@ -124,4 +175,4 @@ async function runAdvice({job,controller,store,config,fetchWorkflow,publish,cont
   controller.saveDialog(job.owner,job.conversation_id,dialog);
   return controller.saveAdvice(job,message,plan.handoff);
 }
-module.exports = {planAdvice,runAdvice,readAdvice,needsOperation};
+module.exports = {planAdvice,runAdvice,readAdvice,needsOperation,bookingChangeAction};

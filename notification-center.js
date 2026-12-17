@@ -378,7 +378,7 @@
     if (!config.gatewayUrl) return false;
     const answer = await gateway('push.subscribe', { subscription: subscription.toJSON() });
     if (answer.subscribed !== true && answer.committed !== true)
-      throw new Error('El servidor todavía no confirmó la suscripción de este dispositivo.');
+      throw new Error('No pudimos activar los avisos en este equipo. Inténtalo de nuevo.');
     pushRegistered = true;
     lastError = '';
     return true;
@@ -442,7 +442,7 @@
             await gateway('push.unsubscribe', { endpoint: subscription.endpoint });
           } catch {
             lastError =
-              'Avisos pausados en este dispositivo; la desconexión del servidor se reintentará al volver a activarlos.';
+              'Avisos pausados en este equipo.';
           }
         }
         await subscription.unsubscribe();
@@ -562,7 +562,7 @@
   function showHelp() {
     TT.modal(
       'Tus avisos, a tu manera.',
-      `<p class="modal-copy">Los permisos de notificación pertenecen a este dispositivo y navegador. Solo se solicitan al pulsar “Activar notificaciones”.</p><div class="notification-install-help"><strong>Si ya los habías permitido</strong><br>No necesitas conceder el permiso de nuevo. Si pausaste los avisos dentro de la agencia, puedes reanudarlos con el mismo botón.</div><div class="notification-install-help"><strong>Si el navegador los bloqueó</strong><br>Abre los permisos de este sitio en los ajustes del navegador y permite Notificaciones. Después vuelve a la agencia.</div><div class="notification-install-help"><strong>En iPhone y iPad</strong><br>Agrega la agencia a la pantalla de inicio y ábrela como app. La disponibilidad de los avisos depende del sistema y su configuración.</div><p class="notification-inbox-note">Los avisos en segundo plano necesitan una suscripción Web Push registrada con el servidor de la agencia. No se envían desde un archivo HTML abierto directamente.</p>`,
+      `<p class="modal-copy">Pulsa «Activar notificaciones» para recibir los avisos en este equipo.</p><div class="notification-install-help"><strong>Si pausaste los avisos</strong><br>Puedes reanudarlos con el mismo botón.</div><div class="notification-install-help"><strong>Si el navegador bloqueó los avisos</strong><br>Permite las notificaciones en los ajustes de este sitio y vuelve al panel.</div><div class="notification-install-help"><strong>En iPhone y iPad</strong><br>Agrega la agencia a la pantalla de inicio y ábrela desde allí.</div><p class="notification-inbox-note">Para escuchar los avisos de oficina, pulsa «Probar sonido» y deja el panel abierto.</p>`,
       'NOTIFICACIONES',
     );
   }

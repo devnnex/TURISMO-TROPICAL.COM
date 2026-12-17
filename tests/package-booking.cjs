@@ -38,7 +38,7 @@ async function run() {
   const base = `http://127.0.0.1:${server.address().port}`;
   let sequence = 0;
 
-  async function traveler(label, history = []) {
+  async function traveler(label, history = [], savedDialog = null) {
     const session = await fetch(base + '/api/session');
     assert.equal((await session.json()).data.connected, true);
     const cookie = session.headers.get('set-cookie').split(';')[0];
@@ -67,6 +67,9 @@ async function run() {
         id: `${id}-${index}`, role, text, at: new Date().toISOString(),
       }));
       gateway.store.saveRecord(owner, 'conversations', {...record, messages}, record.serverVersion + 1);
+    }
+    if (savedDialog) {
+      gateway.controller.saveDialog(owner, id, {...gateway.controller.dialog(owner, id), ...savedDialog});
     }
 
     return {
@@ -142,7 +145,8 @@ async function run() {
       ['assistant', 'El Paquete A incluye 3 noches en un hotel de 4 estrellas y un tour. ¿Podrías indicarme cuántos adultos viajan?'],
       ['user', 'Viajaremos 3'],
       ['assistant', 'Perfecto, viajarán 3 adultos. Ahora voy a verificar la disponibilidad del Paquete A y las fechas de salida. Un momento, por favor.'],
-    ]);
+    ], {capture_version: 1, discovery: {selected_region: 'Cartagena'}, slots: {destination: 'Cartagena', child_ages: []}});
+    assert.equal(older.state().slots.adults, undefined);
     const recovered = await older.say('Ok');
     assert.match(recovered, /menores/i);
     assert.doesNotMatch(recovered, /cuántos adultos|hotel de 4 estrellas|un momento/i);
@@ -154,6 +158,12 @@ async function run() {
     ]);
     assert.match(await olderChoice.say('A'), /Cuántos adultos/i);
     assert.equal(olderChoice.state().selected_departure, departure.id);
+    const ambiguousChoice = await traveler('undated-legacy-choice', [
+      ['user', 'Hola tienes paquetes para Cartagena?'],
+      ['assistant', '¿Prefieres el Paquete A o el Paquete B de 3 noches?'],
+    ]);
+    assert.match(await ambiguousChoice.say('A'), /No pude identificar una sola salida/);
+    assert.equal(ambiguousChoice.state().selected_departure, null);
 
     const olderInquiry = await traveler('legacy-inquiry', [
       ['user', 'Hola tienes paquetes para Cartagena?'],

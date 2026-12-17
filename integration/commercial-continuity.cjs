@@ -55,7 +55,8 @@ function catalogTurn(message, section, dialog, context) {
     if (state.offers[index]?.departure_id) return {type:'choice',departureId:state.offers[index].departure_id};
     // Older advisory turns sometimes used letters with no underlying departure ID.
     // Recover only a duration stated beside that letter, then match it against inventory.
-    const segment=letter && previous.match(new RegExp('(?:paquete|plan|opcion) '+letter+'\\b(.{0,65}?\\d{1,2}\\s*(?:noches?|dias?))'))?.[1];
+    const afterLabel=letter && previous.match(new RegExp('(?:paquete|plan|opcion) '+letter+'\\b(.*)'))?.[1];
+    const segment=afterLabel && afterLabel.split(/\b(?:paquete|plan|opcion) [a-e]\b/,1)[0].slice(0,65);
     return {type:'choice',duration:segment ? durationReference(segment) : null};
   }
   if (askingDates) return state.selected ? {type:'continue',showDate:true} : {type:'list'};

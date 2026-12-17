@@ -305,7 +305,8 @@ class Controller{
    for(const key of ['adults','party_total','child_ages'])if(dialog.slots[key]!=null)discovery.memory[key]=dialog.slots[key];
    if(dialog.slots.children_known)discovery.memory.children_count=dialog.slots.child_ages.length;
   }
-  if(local.section==='inspiration'&&!dialog.selected_departure)dialog.slots.destination=discovery.memory.selected_region||null;
+  if(local.section==='inspiration'&&!dialog.selected_departure&&!dialog.slots.destination&&discovery.memory.selected_region)
+   dialog.slots.destination=discovery.memory.selected_region;
   if(answer?.accepted&&answer.field==='origin_confirmation')discovery.memory.origin=dialog.slots.origin;
   if(answer?.accepted&&answer.field==='departure_confirmation')discovery.memory.departure_date=dialog.slots.departure_date;
   if(answer?.accepted&&answer.field==='package_confirmation')discovery.memory.days=dialog.slots.days;

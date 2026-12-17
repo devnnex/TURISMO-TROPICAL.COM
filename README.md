@@ -27,7 +27,7 @@ La reserva es interna: no compra tiquetes, no contrata hoteles y no verifica pag
 
 ## Acceso y recuperación
 
-Cookies firmadas, `HttpOnly`, validación de origen, límites de solicitudes, aislamiento entre clientes, colas duraderas y operaciones idempotentes. Los reintentos repiten el comando original; no duplican reservas, mensajes o avisos. Una modificación de fechas o viajeros invalida la aceptación anterior.
+Sesiones con cookies firmadas `HttpOnly` en el mismo origen y tokens HMAC con vencimiento para GitHub Pages, validación de origen, límites de solicitudes, aislamiento entre clientes, colas duraderas y operaciones idempotentes. Los reintentos repiten el comando original; no duplican reservas, mensajes o avisos. Una modificación de fechas o viajeros invalida la aceptación anterior.
 
 Las claves HMAC y la clave privada VAPID permanecen en el servidor. n8n no conserva el historial de ejecuciones de producción. La información operativa necesaria permanece en `.runtime/turismo.sqlite`; aplica los plazos de conservación de la agencia al desplegar.
 
@@ -55,7 +55,7 @@ Los formularios originales de catálogo visual, equipo, marca y alta manual de c
 
 Consulta [PWA.md](PWA.md). El permiso se solicita al activar los avisos. Si ya está concedido, se reutiliza sin volver a preguntar.
 
-GitHub Pages sirve directamente el `index.html` de este repositorio y conserva su URL; no redirige a otra aplicación. Consulta [PUBLICACION.md](PUBLICACION.md). El servidor y n8n funcionan en el entorno local; para utilizar la IA desde Pages falta configurar una API pública autenticada compatible con ese origen. GitHub Pages no ejecuta Node.
+GitHub Pages sirve el chat y `admin.html` desde este mismo repositorio. La interfaz usa el gateway HTTPS del VPS; la sesión firmada del navegador permite usar la PWA aunque el navegador aísle las cookies entre dominios. GitHub Pages no ejecuta Node. Consulta [PUBLICACION.md](PUBLICACION.md) para conocer ambos entornos.
 
 Una falla de conexión se muestra como tal y conserva el borrador. La demostración solo se activa al abrir archivos directamente o usar `?demo=1`. No hay cambio silencioso a respuestas de ejemplo. La escritura progresiva muestra el mensaje completo ya guardado, por palabras; no modifica fragmentos en el backend.
 

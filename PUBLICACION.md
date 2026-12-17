@@ -1,6 +1,6 @@
 # Turismo Tropical en producción
 
-El chat se abre en https://devnnex.github.io/TURISMO-TROPICAL.COM/. Pages sirve la interfaz. El navegador se comunica por HTTPS con el gateway del VPS y usa una cookie de sesión privada para este sitio. Si un navegador bloquea esa sesión, se puede abrir directamente https://tropi.162-35-55-202.sslip.io/. Este nombre depende de sslip.io y de que el VPS conserve su IP. El acceso de agencia se abre en el origen del gateway.
+El chat se abre en https://devnnex.github.io/TURISMO-TROPICAL.COM/ y el panel en https://devnnex.github.io/TURISMO-TROPICAL.COM/admin.html. Ambos permanecen en el mismo repositorio y el mismo sitio. La interfaz se conecta por HTTPS al gateway del VPS. Para la PWA, el gateway autoriza solo el origen de GitHub Pages y emite sesiones firmadas; chat, audio y envío de mensajes funcionan sin depender de cookies entre dominios. El dominio `tropi.162-35-55-202.sslip.io` se usa como API y depende de sslip.io y de que el VPS conserve su IP.
 
 ## PC y servidor
 

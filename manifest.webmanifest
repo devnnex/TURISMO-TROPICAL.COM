@@ -4,7 +4,7 @@
   "short_name": "Tropical",
   "description": "Tu agencia de viajes y tus próximas historias, siempre a la mano.",
   "lang": "es-CO",
-  "start_url": "./admin.html?source=pwa",
+  "start_url": "./index.html?source=pwa",
   "scope": "./",
   "display": "standalone",
   "background_color": "#f4f7fb",

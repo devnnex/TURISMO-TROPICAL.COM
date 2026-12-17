@@ -32,7 +32,18 @@ function createGateway({root,store:providedStore,backendCall,fetchWorkflow=fetch
   const panel=new URL(req.url,'http://localhost').searchParams.get('panel')==='1';
   return (fromPages(req)?'tt_pages':'tt_session')+(panel?'_admin':'');
  }
+ function appToken(s,req,expiry=Date.now()+(s.role==='admin'?2:24*30)*3600000){
+  const value=[s.id,expiry].join('.');
+  const signature=crypto.createHmac('sha256',config().sessionSecret).update('app:'+cookieName(req)+':'+value).digest('base64url');
+  return value+'.'+signature;
+ }
  function session(req){
+  if(fromPages(req)&&req.headers.authorization){
+   const token=req.headers.authorization.replace(/^Bearer /,'');
+   const [id,until]=token.split('.');
+   const s=store.session(id);
+   return s&&Number(until)>Date.now()&&constant(token,appToken(s,req,Number(until)))?s:null;
+  }
   const name=cookieName(req)+'=';
   const raw=(req.headers.cookie||'').split(';').map(v=>v.trim()).find(v=>v.startsWith(name))?.slice(name.length)||'';
   const parts=raw.split('.');
@@ -219,11 +230,11 @@ function createGateway({root,store:providedStore,backendCall,fetchWorkflow=fetch
     res.setHeader('Vary','Origin');
     res.setHeader('Access-Control-Allow-Origin',process.env.TT_PAGES_ORIGIN);
     res.setHeader('Access-Control-Allow-Credentials','true');
-    if(req.method==='OPTIONS'){res.writeHead(204,{'Access-Control-Allow-Methods':'GET, POST, OPTIONS','Access-Control-Allow-Headers':'Content-Type','Access-Control-Max-Age':'600'});res.end();return;}
+    if(req.method==='OPTIONS'){res.writeHead(204,{'Access-Control-Allow-Methods':'GET, POST, OPTIONS','Access-Control-Allow-Headers':'Content-Type, Authorization','Access-Control-Max-Age':'600'});res.end();return;}
    }
    const rateSession=session(req);limit(req,rateSession?'api-session:'+rateSession.id:'api');
    if(req.method==='POST')origin(req);
-   if(url.pathname==='/api/session'&&req.method==='GET'){let s=session(req);if(!s){s=store.createSession();setCookie(res,s,req);}return json(res,200,{ok:true,data:{role:s.role,session_scope:hash(s.id).slice(0,16),connected:!!(backendCall||config().hmacKey),workflow:'/api/gateway',vapidPublicKey:push.publicKey,recoveryEmail:s.role==='admin'?account.address():undefined,...await snapshot(s)}});}
+   if(url.pathname==='/api/session'&&req.method==='GET'){let s=session(req),appSession; if(!s){s=store.createSession();setCookie(res,s,req);if(fromPages(req))appSession=appToken(s,req);}return json(res,200,{ok:true,data:{appSession,role:s.role,session_scope:hash(s.id).slice(0,16),connected:!!(backendCall||config().hmacKey),workflow:'/api/gateway',vapidPublicKey:push.publicKey,recoveryEmail:s.role==='admin'?account.address():undefined,...await snapshot(s)}});}
    if(req.method==='POST' && url.pathname==='/api/admin/forgot'){
     limit(req,'forgot',5);
     return json(res,202,{ok:true,data:account.forgot(await body(req))});
@@ -241,7 +252,7 @@ function createGateway({root,store:providedStore,backendCall,fetchWorkflow=fetch
     return json(res,200,{ok:true,data:await account.register(await body(req))});
    }
    if(url.pathname==='/api/admin/login'&&req.method==='POST'){
-    limit(req,'login',8);const p=await body(req),cfg=config();if(!constant(p.username,cfg.adminUser)||!await account.verify(p.password))throw new GatewayError('LOGIN_FAILED','Usuario o contraseña no válidos.',false,401);const old=session(req);if(old){store.db.prepare('DELETE FROM subscriptions WHERE owner=?').run(old.id);store.deleteSession(old.id);}const s=store.createSession('admin');setCookie(res,s,req);return json(res,200,{ok:true,data:{role:'admin',session_scope:hash(s.id).slice(0,16),vapidPublicKey:push.publicKey,recoveryEmail:s.role==='admin'?account.address():undefined,...await snapshot(s)}});
+    limit(req,'login',8);const p=await body(req),cfg=config();if(!constant(p.username,cfg.adminUser)||!await account.verify(p.password))throw new GatewayError('LOGIN_FAILED','Usuario o contraseña no válidos.',false,401);const old=session(req);if(old){store.db.prepare('DELETE FROM subscriptions WHERE owner=?').run(old.id);store.deleteSession(old.id);}const s=store.createSession('admin');setCookie(res,s,req);return json(res,200,{ok:true,data:{appSession:fromPages(req)&&p.appSession===true?appToken(s,req):undefined,role:'admin',session_scope:hash(s.id).slice(0,16),vapidPublicKey:push.publicKey,recoveryEmail:s.role==='admin'?account.address():undefined,...await snapshot(s)}});
    }
    if(url.pathname==='/api/admin/logout'&&req.method==='POST'){const s=session(req);if(s){store.db.prepare('DELETE FROM subscriptions WHERE owner=?').run(s.id);store.deleteSession(s.id);}setCookie(res,null,req);return json(res,200,{ok:true,data:{logged_out:true}});}
    const s=session(req);if(!s)throw new GatewayError('SESSION_REQUIRED','La sesión expiró. Vuelve a abrir el sitio.',false,401);

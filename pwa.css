@@ -271,6 +271,12 @@ body:is(.travel-page,.admin-page) .modal :is(dt, .form-note) {
 .admin-page .account-recovery input, .admin-page .recovery-settings input { width:100%; padding:13px 15px; margin-top:7px; border:1px solid #bed3df; color:#0d3c59; background:white; border-radius:12px; font-size:16px; }
 .admin-page .account-recovery input:focus, .admin-page .recovery-settings input:focus { outline:3px solid #a4e6e9; border-color:#007b88; }
 .admin-page .account-recovery [role=status], .admin-page .recovery-settings [role=status] { margin:12px 0; color:#105775; line-height:1.55; font-size:15px; }
+.password-entry {display:block;position:relative}
+.admin-page .password-entry input {padding-right:52px}
+.password-entry button {position:absolute;right:6px;top:50%;transform:translateY(-45%);width:42px;height:42px}
+.password-feedback {font-size:14px;color:#88420a}
+.password-feedback[data-valid=true]{color:#087451}
+.account-recovery button:disabled{opacity:.6}
 .admin-page .account-back { display:block; margin:22px auto 0; }
 .admin-page .recovery-settings { padding:22px; margin-bottom:18px; display:grid; gap:12px; }
 .admin-page .recovery-settings h2 { font-size:19px; margin:0; }

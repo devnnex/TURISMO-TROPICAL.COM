@@ -6,6 +6,8 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { createECDH } = require('node:crypto');
 const root = path.resolve(__dirname, '..');
+const manifest = JSON.parse(fs.readFileSync(path.join(root, 'manifest.webmanifest'), 'utf8'));
+assert.equal(manifest.start_url, './index.html?source=pwa', 'installed app must open the traveler chat');
 const ec = createECDH('prime256v1');
 ec.generateKeys();
 const vapidPublicKey = ec.getPublicKey().toString('base64url');

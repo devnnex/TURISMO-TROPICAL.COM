@@ -29,6 +29,26 @@ const {createRuntime}=require('./apps-script-mock.cjs');const {createGateway,rep
   const client=await browser.newContext({reducedMotion:'reduce'}),owners=await browser.newContext();const page=await client.newPage(),admin=await owners.newPage();const errors=[];page.on('pageerror',e=>errors.push(e.message));admin.on('pageerror',e=>errors.push(e.message));
   await page.goto(base);await page.waitForFunction(()=>window.TT_REMOTE?.enabled);await admin.goto(base+'/admin.html');await admin.waitForFunction(()=>window.TT_REMOTE?.enabled);assert(await admin.locator('#demoLogin').isHidden());
   await admin.locator('[name="username"]').fill('owner');await admin.locator('#pinInput').fill('test-owner-password');await admin.locator('#loginForm').evaluate(f=>f.requestSubmit());await admin.locator('#adminShell').waitFor({state:'visible'});
+  const pagesOrigin='https://devnnex.github.io',priorPagesOrigin=process.env.TT_PAGES_ORIGIN;
+  process.env.TT_PAGES_ORIGIN=pagesOrigin;
+  const pwa=await browser.newContext();
+  try{
+   const headers={Origin:pagesOrigin,Cookie:''};
+   const preflight=await pwa.request.fetch(base+'/api/gateway?panel=1',{method:'OPTIONS',headers:{Origin:pagesOrigin,'Access-Control-Request-Method':'POST','Access-Control-Request-Headers':'authorization,content-type'}});
+   assert.equal(preflight.status(),204);assert.match(preflight.headers()['access-control-allow-headers'],/authorization/i);
+   const bootstrap=await pwa.request.get(base+'/api/session?panel=1',{headers});assert.equal(bootstrap.headers()['access-control-allow-origin'],pagesOrigin);
+   const guestToken=(await bootstrap.json()).data.appSession;assert(guestToken);
+   await pwa.clearCookies();
+   const authenticated=await pwa.request.get(base+'/api/session/check?panel=1',{headers:{...headers,Authorization:'Bearer '+guestToken}});assert.equal(authenticated.status(),200);
+   const login=await pwa.request.post(base+'/api/admin/login?panel=1',{headers,data:{username:'owner',password:'test-owner-password',appSession:true}});
+   const adminToken=(await login.json()).data.appSession;assert(adminToken);
+   await pwa.clearCookies();
+   assert.equal((await pwa.request.get(base+'/api/session/check?panel=1',{headers:{...headers,Authorization:'Bearer '+adminToken}})).status(),200);
+   assert.equal((await pwa.request.post(base+'/api/admin/logout?panel=1',{headers:{...headers,Authorization:'Bearer '+adminToken},data:{}})).status(),200);
+   await pwa.clearCookies();
+   assert.equal((await pwa.request.get(base+'/api/session/check?panel=1',{headers:{...headers,Authorization:'Bearer '+adminToken}})).status(),401);
+   console.log('PASS GitHub Pages CORS preflight, cookie-free PWA session, login and revocation');
+  }finally{await pwa.close();if(priorPagesOrigin===undefined)delete process.env.TT_PAGES_ORIGIN;else process.env.TT_PAGES_ORIGIN=priorPagesOrigin;}
   assert.equal((await owners.request.get(base+'/api/session')).status(),200);assert.equal((await client.request.post(base+'/api/admin/login',{data:{username:'owner',password:'wrong'}})).status(),401);
   const denied=await client.request.post(base+'/api/gateway',{data:{protocol:'tt-gateway-v1',action:'push.subscribe',payload:{}}});assert.equal(denied.status(),403);
   const unknown=await client.request.post(base+'/internal/agent/prepare',{data:{ticket:'untrusted-ticket-without-real-access'}});assert.equal(unknown.status(),401);
@@ -83,8 +103,13 @@ const {createRuntime}=require('./apps-script-mock.cjs');const {createGateway,rep
   assert.equal(deliveries.length,2);
   const token=deliveries[1].body.match(/#reset=([\w-]+)/)[1];
   await forgot.goto(base+'/admin.html?open=1#reset='+token);
-  await forgot.locator('.account-recovery input[name=password]').fill('correct-pass-new!');
-  await forgot.locator('.account-recovery input[name=confirm]').fill('correct-pass-new!');
+  assert.equal(new URL(forgot.url()).hash,'');
+  const resetForm=forgot.locator('.account-recovery'),password=resetForm.locator('[name=password]'),confirm=resetForm.locator('[name=confirm]'),save=resetForm.locator('[type=submit]');
+  await password.fill('correct-pass-new!');await confirm.fill('different-pass-new!');assert(await save.isDisabled());await forgot.getByText('Las contraseñas no coinciden.').waitFor();
+  const eye=resetForm.locator('.password-entry button').first();await eye.click();assert.equal(await password.getAttribute('type'),'text');await eye.click();assert.equal(await password.getAttribute('type'),'password');
+  await confirm.fill('correct-pass-new!');assert(await save.isEnabled());await forgot.getByText('Las contraseñas coinciden.').waitFor();
+  await forgot.reload();assert.equal(await password.getAttribute('type'),'password');assert(await resetForm.isVisible());
+  await password.fill('correct-pass-new!');await confirm.fill('correct-pass-new!');
   await forgot.locator('.account-recovery button[type=submit]').click();
   await forgot.locator('#loginForm').waitFor({state:'visible'});
   assert.equal((await owners.request.get(base+'/api/session/check?panel=1')).status(),401);

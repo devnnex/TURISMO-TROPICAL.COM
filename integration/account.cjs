@@ -7,6 +7,8 @@ const hash = value => crypto.createHash('sha256').update(value).digest('hex');
 const email = value => typeof value==='string' ? value.trim().toLowerCase() : '';
 const validEmail = value => value.length <= 180 && /^[^\s@,;<>]+@[^\s@,;<>]+\.[^\s@,;<>]+$/.test(value);
 const derive = (password,salt) => scrypt(password,salt,64,{N:32768,r:8,p:3,maxmem:64*1024*1024});
+const resetKey = 'admin:reset';
+const setupKey = 'admin:setup-token';
 function reject(code,message,status=400) {throw Object.assign(Error(message),{code,status,retryable:false});}
 
 function createAccount({store,config,backendCall}) {
@@ -23,9 +25,19 @@ function createAccount({store,config,backendCall}) {
     try {
       store.set('admin:email',to);
       store.set('admin:setup-required',true);
-      db.prepare("DELETE FROM kv WHERE k IN ('admin:username','admin:password','admin:reset')").run();
+      db.prepare("DELETE FROM kv WHERE k IN ('admin:username','admin:password',?,?)").run(resetKey,setupKey);
       clearSessions();
       db.exec('COMMIT');
+    } catch(error){db.exec('ROLLBACK');throw error;}
+  }
+  function issueSetupToken() {
+    const token=crypto.randomBytes(32).toString('base64url');
+    db.exec('BEGIN IMMEDIATE');
+    try {
+      if(!setupRequired())reject('SETUP_UNAVAILABLE','El jefe ya está configurado.',409);
+      store.set(setupKey,{digest:hash(token),expires:Date.now()+2*3600000});
+      db.exec('COMMIT');
+      return token;
     } catch(error){db.exec('ROLLBACK');throw error;}
   }
   let hashing=false, delivering=false;
@@ -54,43 +66,44 @@ function createAccount({store,config,backendCall}) {
     if(!validEmail(to))reject('INVALID_EMAIL','Escribe un correo válido.');
     if(!await verify(payload.password))reject('DENIED','Comprueba la contraseña actual.',403);
     store.set('admin:email',to);
-    store.set('admin:reset',null);
+    store.set(resetKey,null);
     return {email:to};
   }
   function forgot(payload) {
     const to=email(payload.email);
     const now=Date.now();
-    const prior=store.get('admin:reset');
-    if(validEmail(to) && to===address() && (!prior || prior.created+60000<=now)) {
+    const prior=store.get(resetKey);
+    if(!setupRequired() && validEmail(to) && to===address() && (!prior || prior.created+60000<=now)) {
       const token=crypto.randomBytes(32).toString('base64url');
       const digest=hash(token);
-      store.set('admin:reset',{digest,created:now,expires:now+15*60000,setup:setupRequired()});
+      store.set(resetKey,{digest,created:now,expires:now+15*60000});
       mail('mail.reset',{email:to,token,site:config().adminSite},'reset-'+crypto.randomUUID()).then(()=>{
         store.set('admin:last-recovery-delivery',{accepted:true,at:Date.now()});
       }).catch(()=>{
-        if(store.get('admin:reset')?.digest===digest)store.set('admin:reset',null);
+        if(store.get(resetKey)?.digest===digest)store.set(resetKey,null);
         store.set('admin:mail-error',Date.now());
       });
     }
     return {accepted:true};
   }
-  async function reset(payload) {
+  async function savePassword(payload, setup) {
     const {token,password}=payload;
-    const setup=setupRequired();
-    const nextUsername=typeof payload.username==='string'?payload.username.trim().toLowerCase():'';
+    const key=setup?setupKey:resetKey;
+    const nextEmail=setup?email(payload.email):'';
     function validate() {
-      const pending=store.get('admin:reset');
-      if(typeof token!=='string'||token.length!==43||!pending||pending.expires<=Date.now()||!!pending.setup!==setup||setupRequired()!==setup||
-         !crypto.timingSafeEqual(Buffer.from(pending.digest),Buffer.from(hash(token))))
-        reject('LINK_INVALID','Este enlace venció o ya se usó. Solicita uno nuevo.');
+      const pending=store.get(key);
+      if(typeof token!=='string'||!/^[-_\w]{43}$/.test(token)||!pending||pending.expires<=Date.now()||pending.setup===true||setupRequired()!==setup||
+         !crypto.timingSafeEqual(Buffer.from(pending.digest),Buffer.from(hash(token)))) {
+        reject('LINK_INVALID',setup?'El enlace de activación no es válido. Abre el enlace privado vigente.':'Este enlace venció o ya se usó. Solicita uno nuevo.');
+      }
     }
     validate();
     if(typeof password!=='string'||password.length<12||password.length>256||!password.trim())
       reject('WEAK_PASSWORD','Elige una contraseña de 12 a 256 caracteres.');
-    if(Object.hasOwn(payload,'confirm')&&password!==payload.confirm)
+    if(password!==payload.confirm)
       reject('PASSWORD_MISMATCH','Las contraseñas no coinciden.');
-    if(setup&&!/^[a-z0-9][a-z0-9._-]{2,39}$/.test(nextUsername))
-      reject('INVALID_USERNAME','Elige un usuario de 3 a 40 caracteres. Usa letras, números, puntos, guiones o guiones bajos.');
+    if(setup&&!validEmail(nextEmail))
+      reject('INVALID_EMAIL','Escribe un correo válido.');
     if(hashing)reject('BUSY','Espera un momento y vuelve a intentarlo.',429);
     hashing=true;
     try {
@@ -100,13 +113,17 @@ function createAccount({store,config,backendCall}) {
       try {
         validate();
         store.set('admin:password',{salt,digest});
-        if(setup){store.set('admin:username',nextUsername);store.set('admin:setup-required',false);}
-        store.set('admin:reset',null);
+        if(setup){
+          store.set('admin:email',nextEmail);
+          store.set('admin:username',nextEmail);
+          store.set('admin:setup-required',false);
+        }
+        store.set(key,null);
         clearSessions();
         db.exec('COMMIT');
       } catch(error){db.exec('ROLLBACK');throw error;}
     } finally {hashing=false;}
-    return {changed:true,created:setup,username:username()};
+    return {changed:true,username:username()};
   }
   function queue(booking) {
     if(booking.status!=='confirmed')return {queued:false,status:'not_confirmed'};
@@ -127,6 +144,10 @@ function createAccount({store,config,backendCall}) {
         .run(Date.now()+Math.min(3600000,30000*2**row.attempts),row.id);
     } finally {delivering=false;}
   }
-  return {address,username,setupRequired,beginSetup,verify,register,forgot,reset,queue,flush};
+  return {
+    address,username,setupRequired,beginSetup,issueSetupToken,verify,register,forgot,queue,flush,
+    setup:payload=>savePassword(payload,true),
+    reset:payload=>savePassword(payload,false)
+  };
 }
 module.exports={createAccount};

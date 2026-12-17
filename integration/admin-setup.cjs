@@ -5,7 +5,11 @@ const fs=require('node:fs');
 const path=require('node:path');
 const {createAccount}=require('./account.cjs');
 
-const file=path.resolve(process.argv[2] || '.runtime/turismo.sqlite');
+const args=process.argv.slice(2);
+const file=path.resolve(args.find(arg=>arg!=='--replace') || '.runtime/turismo.sqlite');
+const site=process.env.TT_PAGES_ORIGIN
+  ? new URL('/TURISMO-TROPICAL.COM/admin.html',process.env.TT_PAGES_ORIGIN)
+  : new URL('admin.html',process.env.TT_PUBLIC_ORIGIN||'http://127.0.0.1:4173/');
 if(!fs.statSync(file).isFile())throw Error('No se encontró la base del gateway.');
 const db=new DatabaseSync(file);
 try {
@@ -14,6 +18,7 @@ try {
   const write=db.prepare('INSERT INTO kv VALUES(?,?) ON CONFLICT(k) DO UPDATE SET v=excluded.v');
   const store={db,get(key){return JSON.parse(select.get(key)?.v??'null');},set(key,value){write.run(key,JSON.stringify(value));}};
   const account=createAccount({store,config:()=>({adminEmail:process.env.TT_ADMIN_EMAIL})});
-  if(!account.setupRequired())account.beginSetup();
-  console.log('Creación del jefe habilitada para el correo de recuperación registrado.');
+  if(args.includes('--replace')&&!account.setupRequired())account.beginSetup();
+  site.hash='setup='+account.issueSetupToken();
+  console.log(site.href);
 } finally {db.close();}

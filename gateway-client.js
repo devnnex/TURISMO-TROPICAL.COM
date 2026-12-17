@@ -21,7 +21,7 @@
   localStorage.removeItem(admin?'turismo-tropical:admin-remote-cursor:v1':'turismo-tropical:remote-cursor:v1');
   localStorage.removeItem(scopeKey);
  }
- async function request(url,payload){const response=await fetch(endpoint(url),{method:payload?'POST':'GET',credentials,headers:{...sessionHeaders(),...(payload?{'Content-Type':'application/json'}:{})},body:payload?JSON.stringify(payload):undefined,cache:'no-store',signal:AbortSignal.timeout(12000)});const result=await response.json();if(!response.ok||!result.ok)throw new Error(result.error?.message||'No fue posible conectar con la agencia.');return result.data;}
+ async function request(url,payload){const response=await fetch(endpoint(url),{method:payload?'POST':'GET',credentials,headers:{...sessionHeaders(),...(payload?{'Content-Type':'application/json'}:{})},body:payload?JSON.stringify(payload):undefined,cache:'no-store',signal:AbortSignal.timeout(12000)});const result=await response.json();if(!response.ok||!result.ok)throw Object.assign(new Error(result.error?.message||'No fue posible conectar con la agencia.'),{code:result.error?.code});return result.data;}
  function displayEvent(type,detail) {
   if (type === 'update') TT.sync.applyUpdates(detail.updates || []);
   if (type === 'chat.delta') window.dispatchEvent(new CustomEvent('tt:chat-delta',{detail}));

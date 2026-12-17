@@ -242,7 +242,7 @@ function createGateway({root,store:providedStore,backendCall,fetchWorkflow=fetch
     throw new GatewayError('NOT_FOUND','Ruta no disponible.',false,404);
    }
    if(fromPages(req)){
-    if(!['/api/session','/api/session/check','/api/gateway','/api/voice','/api/events','/api/admin/login','/api/admin/logout','/api/admin/knowledge','/api/admin/forgot','/api/admin/reset','/api/admin/recovery-email'].includes(url.pathname))throw new GatewayError('FORBIDDEN','Ruta privada.',false,403);
+    if(!['/api/session','/api/session/check','/api/gateway','/api/voice','/api/events','/api/admin/login','/api/admin/logout','/api/admin/knowledge','/api/admin/forgot','/api/admin/reset','/api/admin/setup','/api/admin/recovery-email'].includes(url.pathname))throw new GatewayError('FORBIDDEN','Ruta privada.',false,403);
     res.setHeader('Vary','Origin');
     res.setHeader('Access-Control-Allow-Origin',process.env.TT_PAGES_ORIGIN);
     res.setHeader('Access-Control-Allow-Credentials','true');
@@ -255,9 +255,10 @@ function createGateway({root,store:providedStore,backendCall,fetchWorkflow=fetch
     limit(req,'forgot',5);
     return json(res,202,{ok:true,data:account.forgot(await body(req))});
    }
-   if(req.method==='POST' && url.pathname==='/api/admin/reset'){
-    limit(req,'reset',6);
-    const data=await account.reset(await body(req));
+   if(req.method==='POST' && ['/api/admin/reset','/api/admin/setup'].includes(url.pathname)){
+    const action=url.pathname==='/api/admin/setup'?'setup':'reset';
+    limit(req,action,6);
+    const data=await account[action](await body(req));
     for(const stream of streams)if(stream.session.role==='admin')stream.res.end();
     setCookie(res,null,req);
     return json(res,200,{ok:true,data});
@@ -268,7 +269,12 @@ function createGateway({root,store:providedStore,backendCall,fetchWorkflow=fetch
     return json(res,200,{ok:true,data:await account.register(await body(req))});
    }
    if(url.pathname==='/api/admin/login'&&req.method==='POST'){
-    limit(req,'login',8);const p=await body(req);if(account.setupRequired()||!constant(typeof p.username==='string'?p.username.trim().toLowerCase():'',account.username().toLowerCase())||!await account.verify(p.password))throw new GatewayError('LOGIN_FAILED','Usuario o contraseña no válidos.',false,401);const old=session(req);if(old){store.db.prepare('DELETE FROM subscriptions WHERE owner=?').run(old.id);store.deleteSession(old.id);}const s=store.createSession('admin');setCookie(res,s,req);return json(res,200,{ok:true,data:{appSession:fromPages(req)&&p.appSession===true?appToken(s,req):undefined,role:'admin',session_scope:hash(s.id).slice(0,16),vapidPublicKey:push.publicKey,recoveryEmail:s.role==='admin'?account.address():undefined,...await snapshot(s)}});
+    limit(req,'login',8);
+    const p=await body(req);
+    const identifier=typeof p.username==='string'?p.username.trim().toLowerCase():'';
+    const matches=identifier&&[account.username(),account.address()].some(value=>constant(identifier,value.toLowerCase()));
+    if(account.setupRequired()||!matches||!await account.verify(p.password))throw new GatewayError('LOGIN_FAILED','Correo, usuario o contraseña incorrectos.',false,401);
+    const old=session(req);if(old){store.db.prepare('DELETE FROM subscriptions WHERE owner=?').run(old.id);store.deleteSession(old.id);}const s=store.createSession('admin');setCookie(res,s,req);return json(res,200,{ok:true,data:{appSession:fromPages(req)&&p.appSession===true?appToken(s,req):undefined,role:'admin',session_scope:hash(s.id).slice(0,16),vapidPublicKey:push.publicKey,recoveryEmail:s.role==='admin'?account.address():undefined,...await snapshot(s)}});
    }
    if(url.pathname==='/api/admin/logout'&&req.method==='POST'){const s=session(req);if(s){store.db.prepare('DELETE FROM subscriptions WHERE owner=?').run(s.id);store.deleteSession(s.id);}setCookie(res,null,req);return json(res,200,{ok:true,data:{logged_out:true}});}
    const s=session(req);if(!s)throw new GatewayError('SESSION_REQUIRED','La sesión expiró. Vuelve a abrir el sitio.',false,401);

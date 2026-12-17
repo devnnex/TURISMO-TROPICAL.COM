@@ -75,7 +75,7 @@ function contextualAnswer(message, context) {
   if (field === 'children' && affirmation !== null) return {field,has_children:affirmation};
   if (field === 'party' || field === 'travelers') {
     const count = text.match(field==='party'
-      ? /^(?:(?:si|correcto|bueno) )?(?:(?:ya te dije que )?(?:somos|viajamos|son) )?(\d{1,2})(?: (?:adultos?|grandes))?(?: (?:y )?(\d{1,2}) (?:ninos|ninas|menores|peques))?(?: (?:gracias|en total))?$/
+      ? /^(?:(?:si|correcto|bueno) )?(?:(?:ya te dije que )?(?:somos|seremos|viajamos|viajaremos|vamos|iremos|son) )?(\d{1,2})(?: (?:adultos?|grandes))?(?: (?:y )?(\d{1,2}) (?:ninos|ninas|menores|peques))?(?: (?:gracias|en total))?$/
       : /^(?:somos |viajamos |son )?(\d{1,2})(?: (?:adultos|personas|viajeros|pasajeros))?(?: gracias)?$/);
     if (count && Number(count[1]) > 0) return {field,count:Number(count[1]),...(count[2]!=null?{children:Number(count[2])}:{})};
   }

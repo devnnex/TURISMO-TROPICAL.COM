@@ -4,7 +4,7 @@ const path = require('node:path');
 const {createHash} = require('node:crypto');
 const {approvedKnowledge} = require('../agent/policy.cjs');
 const {extractDiscovery,proposeDiscovery} = require('./travel-discovery.cjs');
-const {classifyCommercialReply,commercialReply,commercialState} = require('./commercial-continuity.cjs');
+const {catalogTurn,classifyCommercialReply,commercialReply,commercialState} = require('./commercial-continuity.cjs');
 const {advisorState,contextualAnswer,conversationContext,serviceRedirect} = require('./conversation-context.cjs');
 const {acceptanceIntent,normalizeCustomerText}=require('./customer-details.cjs');
 const prompt = fs.readFileSync(path.join(__dirname,'../agent/advisor-prompt.md'),'utf8');
@@ -93,6 +93,7 @@ function planAdvice(job, controller) {
     return {changeRequest,changeMemory:memory,booking,context:{changeRequest}};
   }
   if(contextualAnswer(last.text,replyContext))return null;
+  if(catalogTurn(last.text,body.section,dialog,replyContext))return null;
   const meaning=acceptanceIntent(last.text).kind;
   if(replyContext.question?.field==='data_review' && (dialog.contact_review||dialog.interpretation_review) && !/[¿?]/.test(last.text))return null;
   if(dialog.offer && replyContext.last_assistant?.id===dialog.offer.message_id &&

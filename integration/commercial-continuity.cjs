@@ -10,6 +10,61 @@ const ordinal = new Map([
   ['quinto', 5], ['quinta', 5], ['cinco', 5],
 ]);
 
+function packageReference(message) {
+  const text = fold(message).replace(/[¿?¡!.,]/g, '').trim();
+  const letter = text.match(/^(?:(?:si|quiero|prefiero|elijo|me interesa) )?(?:(?:el|la) )?(?:(?:opcion|paquete|plan) )?([a-e])(?: por favor)?$/);
+  return letter ? letter[1] : null;
+}
+
+function durationReference(message) {
+  const text = fold(message).replace(/\b(tres|cuatro|cinco|seis|siete|ocho|nueve|diez|dos|una|uno|un)\b/g,word=>({
+    un:1,una:1,uno:1,dos:2,tres:3,cuatro:4,cinco:5,seis:6,siete:7,ocho:8,nueve:9,diez:10
+  })[word]);
+  const days = text.match(/\b(\d{1,2})\s*dias?\b/);
+  const nights = text.match(/\b(\d{1,2})\s*noches?\b/);
+  if (days || nights) return {days: days ? Number(days[1]) : null, nights: nights ? Number(nights[1]) : null};
+  const pair = text.match(/^(?:el|la) de (\d{1,2})\s*(?:y|\/|,)\s*(\d{1,2})[.! ]*$/);
+  if (pair) return {pair:[Number(pair[1]),Number(pair[2])]};
+  return null;
+}
+
+function matchesDuration(item, duration) {
+  if (duration.pair) {
+    const [first,second] = duration.pair;
+    return (item.days===first && item.nights===second) || (item.days===second && item.nights===first);
+  }
+  return (duration.days===null || item.days===duration.days) && (duration.nights===null || item.nights===duration.nights);
+}
+
+function catalogTurn(message, section, dialog, context) {
+  if (['flights','bookings'].includes(section) || dialog.offer || dialog.booking_id || dialog.contact_review || dialog.interpretation_review) return null;
+  const text=fold(message), previous=fold(context?.last_assistant?.text);
+  const looking=/\b(?:paquetes?|planes|tours?|salidas|opciones)\b/.test(text) &&
+    /\b(?:tienes?|tienen|ofrecen?|hay|busco|(?:quiero|quisiera) (?:ver|un|una)|mostra\w*|muestra\w*|publicad[oa]s?|disponibles?|para|a)\b/.test(text) &&
+    !/\b(?:cancela\w*|reprogram\w*|no quiero|precio|cuanto cuesta|comprobante)\b/.test(text);
+  if (looking && !context?.question?.field?.endsWith('_confirmation')) return {type:'list',details:/\b(?:incluye\w*|hotel|alojamiento|excursiones?|tours?)\b/.test(text)};
+  const state=commercialState(dialog,context);
+  const askingDates=/\b(?:cuando|que fechas?|que dias?)\s+(?:salen?|es la salida|viajan|tienen|hay)\b/.test(text);
+  if (section!=='inspiration') return askingDates && state.selected ? {type:'continue'} : null;
+  const choosing=context?.question?.field==='package_choice' || /\b(?:paquete|plan|opcion) [a-e]\b/.test(previous);
+  const letter=packageReference(message);
+  const duration=choosing ? durationReference(message) : null;
+  if (choosing && (letter || duration || /^\d[.! ]*$/.test(text))) {
+    const index=letter ? letter.charCodeAt(0)-97 : selectedOfferIndex(message,state.offers);
+    if (duration) return {type:'choice',duration};
+    if (state.offers[index]?.departure_id) return {type:'choice',departureId:state.offers[index].departure_id};
+    // Older advisory turns sometimes used letters with no underlying departure ID.
+    // Recover only a duration stated beside that letter, then match it against inventory.
+    const segment=letter && previous.match(new RegExp('(?:paquete|plan|opcion) '+letter+'\\b(.{0,65}?\\d{1,2}\\s*(?:noches?|dias?))'))?.[1];
+    return {type:'choice',duration:segment ? durationReference(segment) : null};
+  }
+  if (askingDates) return state.selected ? {type:'continue',showDate:true} : {type:'list'};
+  const affirmed=shortAffirmation(message)===true || /^si ambos[.! ]*$/.test(text);
+  if (affirmed && /(?:voy a (?:verificar|consultar|revisar)|un momento).*(?:disponibilidad|salida)|(?:verificar|consultar|revisar).*(?:fecha|disponibilidad).*(?:momento|por favor)/.test(previous)) return {type:'continue'};
+  if (affirmed && /(?:muestre|mostrarte|ver).{0,35}(?:opciones|paquetes|salidas)|hotel.{0,60}tour.{0,35}ambos/.test(previous)) return {type:'list'};
+  return null;
+}
+
 function offerSnapshot(offer) {
   const policy = offer.policy || {};
   return {departure_id:offer.departure.id,trip_id:offer.trip.id,destination:offer.trip.name,
@@ -31,6 +86,8 @@ function commercialState(dialog = {}, context = null) {
 
 function selectedOfferIndex(message, offers = []) {
   const text = fold(message);
+  const bare=text.match(/^(\d{1,2})[.! ]*$/);
+  if(bare&&Number(bare[1])>0&&Number(bare[1])<=offers.length)return Number(bare[1])-1;
   const named = text.match(/\b(?:el|la|opcion|plan|paquete)\s*(primer\w*|segund\w*|tercer\w*|cuart\w*|quint\w*|uno|una|dos|tres|cuatro|cinco|\d{1,2})\b/) ||
     text.match(/\b(primer\w*|segund\w*|tercer\w*|cuart\w*|quint\w*)\b/);
   if (named) {
@@ -126,4 +183,4 @@ function commercialReply(action) {
   }
 }
 
-module.exports = {classifyCommercialReply, commercialReply, commercialState, explicitExit, offerSnapshot, selectedOfferIndex};
+module.exports = {catalogTurn, classifyCommercialReply, commercialReply, commercialState, explicitExit, matchesDuration, offerSnapshot, selectedOfferIndex};

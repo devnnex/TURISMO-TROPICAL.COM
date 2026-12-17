@@ -4,7 +4,7 @@ const {createCommand,postCommand}=require('./backend-client.cjs');
 const {parseDecision,emptySlots,validateAcceptance,bookingReceipt,approvedKnowledge}=require('../agent/policy.cjs');
 const {proposeDiscovery,mentionsPartySize,extractDiscovery}=require('./travel-discovery.cjs');
 const {ConversationBuffer}=require('./conversation-buffer.cjs');
-const {classifyCommercialReply,commercialState,offerSnapshot,selectedOfferIndex}=require('./commercial-continuity.cjs');
+const {catalogTurn,classifyCommercialReply,commercialState,matchesDuration,offerSnapshot,selectedOfferIndex}=require('./commercial-continuity.cjs');
 const {contextualAnswer,conversationContext,isBareName,numberText}=require('./conversation-context.cjs');
 const {acceptanceIntent,contactDetails,normalizeCustomerText}=require('./customer-details.cjs');
 const fold=normalizeCustomerText;
@@ -177,7 +177,8 @@ class Controller{
  async catalog(force=false){
   if(!force&&this.catalogCache&&this.catalogCache.until>Date.now())return this.catalogCache.value;
   if(this.catalogPending)return this.catalogPending;
-  this.catalogPending=(async()=>{const response=await this.api('availability.search',{travelers:1,limit:20},'catalog-'+crypto.randomUUID());this.catalogCache={until:Date.now()+12000,value:response.data.results};return response.data.results;})();
+  // Reuse the catalog during data collection. The quote checks the chosen departure again.
+  this.catalogPending=(async()=>{const response=await this.api('availability.search',{travelers:1,limit:20},'catalog-'+crypto.randomUUID());this.catalogCache={until:Date.now()+120000,value:response.data.results};return response.data.results;})();
   try{return await this.catalogPending;}finally{this.catalogPending=null;}
  }
  extract(text,profile,dialog,context=null){
@@ -213,7 +214,14 @@ class Controller{
   if(Number.isSafeInteger(slots.adults)&&slots.children_known)slots.party_total=slots.adults+slots.child_ages.length;
   if(/individual|viajo sol[oa]/.test(s)){slots.accommodation='single';if(/viajo sol[oa]/.test(s)){slots.adults=1;slots.children_known=true;}}
   if(/doble|triple/.test(s))slots.accommodation='double_or_triple';
-  if(!context?.history&&dialog.awaiting==='consent'&&current.question?.field==='consent'&&(['explicit','affirmative'].includes(acceptanceIntent(text).kind)||/^(?:si )?autorizo\b/.test(s))){contact.consent_at=now();contact.consent_reference=dialog.conversation_id+'/'+dialog.last_user_id;}
+  if(!context?.history&&dialog.awaiting==='consent'&&current.question?.field==='consent'&&!/[¿?]/.test(text)){
+   const meaning=acceptanceIntent(text);
+   const authorized=answer?.accepted===true||/^(?:si )?autorizo\b/.test(numberText(text));
+   if(!['negative','conditional','uncertain'].includes(meaning.kind)&&(authorized||['explicit','affirmative'].includes(meaning.kind))){
+    contact.consent_at=now();
+    contact.consent_reference=dialog.conversation_id+'/'+dialog.last_user_id;
+   }
+  }
   return {slots,profile:contact,review:parsedContact.review};
  }
  captureTurn(job){
@@ -256,7 +264,8 @@ class Controller{
   };
   if(dialog.capture_version!==1){for(const message of messages.slice(0,index).filter(m=>m.role==='user'))apply(message,true);dialog.capture_version=1;}
   // Recover a count missed by an older parser only within this trip's collection.
-  if (!dialog.slots.adults && !dialog.cycle && ['party','children','child_ages','name','contact','consent'].includes(dialog.awaiting)) {
+  const continuingLegacy=catalogTurn(messages[index].text,job.body.section,dialog,conversationContext(conversation,messages[index].id,dialog))?.type==='continue';
+  if (!dialog.slots.adults && !dialog.cycle && (continuingLegacy || ['party','children','child_ages','name','contact','consent'].includes(dialog.awaiting))) {
    const history = messages.slice(0,index);
    for (let position=history.length-1;position>=0;position--) {
     const turn=history[position];
@@ -303,7 +312,8 @@ class Controller{
   for(const k of ['origin','budget_minor','currency','departure_date','return_date'])if(discovery.memory[k]!==null&&discovery.memory[k]!==undefined)dialog.slots[k]=discovery.memory[k];
   this.saveDialog(job.owner,local.id,dialog);
   const commercialAction=classifyCommercialReply(last.text,commercialState(dialog,replyContext));
-  const exploring=!this.config().streamChat&&local.section==='inspiration'&&!dialog.selected_departure&&!/cartagena|san andres|santa marta|punta cana|cotiz|cupos|precios|reserva|apartar|planes publicados|opciones publicadas|segund|tercer|cuart|quint|me gusta|me interesa|otro paquete|otra opcion/.test(text)&&!['reserve','advance'].includes(commercialAction?.type);
+  const catalogRequest=catalogTurn(last.text,local.section,dialog,replyContext);
+  const exploring=!catalogRequest&&!this.config().streamChat&&local.section==='inspiration'&&!dialog.selected_departure&&!/cartagena|san andres|santa marta|punta cana|cotiz|cupos|precios|reserva|apartar|planes publicados|opciones publicadas|segund|tercer|cuart|quint|me gusta|me interesa|otro paquete|otra opcion/.test(text)&&!['reserve','advance'].includes(commercialAction?.type);
   if(!greeting&&!exploring&&local.section!=='bookings'&&!dialog.booking_id&&!dialog.offer)offers=await this.catalog();
   const minimumSlots={...emptySlots(),...Object.fromEntries(Object.entries(dialog.slots).filter(([k])=>Object.prototype.hasOwnProperty.call(emptySlots(),k))),name:null,email:null,phone:null};
   const approved=this.store.db.prepare('SELECT data FROM knowledge LIMIT 100').all().map(r=>JSON.parse(r.data));
@@ -320,7 +330,7 @@ class Controller{
   const learnedConfirmation = key && this.store.db.prepare('SELECT 1 FROM booking_intent_examples WHERE id=? AND learned_at>?').get(key,Date.now()-90*86400000);
   const needsInterpretation=!learnedConfirmation&&!greeting&&!dialog.booking_id&&!answer&&!['reserve','advance'].includes(commercialAction?.type)&&(!this.store.get('captured:'+job.id)?.has_data||missingParty)&&!!(dialog.awaiting||dialog.offer||dialog.contact_review||dialog.interpretation_review)&&meaning.kind==='unclear';
   const requires_model=needsInterpretation||(!greeting&&!dialog.booking_id&&!dialog.awaiting&&!dialog.offer&&!directCatalogRequest&&!['reserve','advance'].includes(commercialAction?.type));
-  const prepared={ok:true,section:local.section,requires_model:answer?false:requires_model,body:makeBody(this.config().model),fallback_body:makeBody(this.config().fallbackModel),context,reply_context:replyContext,last_message:last,profile,dialog,offers,discovery,exploring,learned_confirmation:learnedConfirmation?key:null};
+  const prepared={ok:true,section:local.section,requires_model:answer||catalogRequest?false:requires_model,body:makeBody(this.config().model),fallback_body:makeBody(this.config().fallbackModel),context,reply_context:replyContext,last_message:last,profile,dialog,offers,discovery,exploring,catalog_request:catalogRequest,learned_confirmation:learnedConfirmation?key:null};
   this.store.set('prepared:'+job.id,prepared);return {ok:true,context_version:2,section:prepared.section,exploration:exploring,requires_model:prepared.requires_model,body:prepared.body,fallback_body:prepared.fallback_body};
  }
  async ensureProspect(job,profile){
@@ -467,7 +477,7 @@ class Controller{
   const destinationFromText=available.find(o=>text.includes(fold(o.trip.name.split(' · ')[0])));
   if(destinationFromText){
    slots.destination=destinationFromText.trip.name.split(' · ')[0];
-   if(dialog.selected_departure&&dialog.selected_departure!==destinationFromText.departure.id){
+   if(dialog.selected_departure&&!available.some(offer=>offer.departure.id===dialog.selected_departure&&fold(offer.trip.name).includes(fold(slots.destination)))){
     dialog.selected_departure=null;dialog.commercial.selected=null;dialog.commercial.intent='browsing';dialog.commercial.pending_question='package_choice';dialog.commercial.rejected_departure_ids=[];
    }
   }
@@ -486,7 +496,22 @@ class Controller{
   if(index&&dialog.offers?.[index-1])dialog.selected_departure=dialog.offers[index-1];
   if(dialog.commercial.selected?.departure_id&&matching.some(o=>o.departure.id===dialog.commercial.selected.departure_id))dialog.selected_departure=dialog.commercial.selected.departure_id;
   if(choosing&&plan?.slots.departure_id&&matching.some(o=>o.departure.id===plan.slots.departure_id))dialog.selected_departure=plan.slots.departure_id;
-  if(!dialog.selected_departure&&matching.length===1&&desired)dialog.selected_departure=matching[0].departure.id;
+  const catalogRequest=prepared.catalog_request;
+  const recoveringCatalog=catalogRequest?.type==='continue'&&!dialog.selected_departure;
+  if(catalogRequest?.type==='choice'){
+   const candidates=catalogRequest.duration
+    ? matching.filter(offer=>matchesDuration(offer.trip,catalogRequest.duration))
+    : matching.filter(offer=>offer.departure.id===catalogRequest.departureId);
+   dialog.selected_departure=candidates.length===1?candidates[0].departure.id:null;
+   if(candidates.length===1){
+    dialog.commercial.selected=offerSnapshot(candidates[0]);
+    slots.destination=candidates[0].trip.name.split(' · ')[0];
+    if(catalogRequest.duration)slots.days=candidates[0].trip.days;
+   }
+  }
+  const showCatalog=catalogRequest?.type==='list';
+  if(!dialog.selected_departure&&matching.length===1&&desired&&!showCatalog&&catalogRequest?.type!=='choice')dialog.selected_departure=matching[0].departure.id;
+  if(showCatalog){dialog.selected_departure=null;dialog.awaiting=null;}
   if(!dialog.selected_departure){
     if(!matching.length){this.saveDialog(job.owner,job.conversation_id,dialog);return conclude('No encuentro una salida publicada que coincida con ese destino en esta sección. ¿Te muestro otras opciones o prefieres que lo revise un asesor?');}
     const presented=matching.slice(0,5);
@@ -495,18 +520,38 @@ class Controller{
      offers:presented.map(offerSnapshot),
      rejected_departure_ids:dialog.commercial.rejected_departure_ids||[]};
     this.saveDialog(job.owner,job.conversation_id,dialog);
-    return conclude('Estas son las salidas que puedo consultar ahora:\n\n'+presented.map((o,i)=>`${i+1}. ${o.trip.name}\n${o.departure.departure_date}, desde ${o.departure.origin} · ${o.trip.days} días/${o.trip.nights} noches · ${o.available} cupos · desde ${money(o.fares.find(f=>f.category==='adult')?.amount_minor||0,o.departure.currency)} por persona.`).join('\n\n')+'\n\n'+(presented.some(o=>o.demo)?'Son planes de demostración; el cupo se vuelve a comprobar antes de registrar la reserva. ':'El cupo se vuelve a comprobar antes de registrar la reserva. ')+'¿Cuál te interesa?');
+    const intro=catalogRequest?.type==='choice'?'No pude identificar una sola salida con esa referencia. Estas son las opciones publicadas:':'Estas son las salidas publicadas:';
+    const entries=presented.map((offer,i)=>{
+     const label=section==='inspiration'?' ('+String.fromCharCode(65+i)+')':'';
+     const rate=offer.fares.find(fare=>fare.category==='adult');
+     const price=rate?' · desde '+money(rate.amount_minor,offer.departure.currency)+' por persona':'';
+     const includes=catalogRequest?.details && offer.policy?.includes?'\nIncluye: '+offer.policy.includes:'';
+     return `${i+1}. ${offer.trip.name}${label}\n${offer.departure.departure_date}, desde ${offer.departure.origin} · ${offer.trip.days} días/${offer.trip.nights} noches · ${offer.available} cupos al consultar${price}.${includes}`;
+    });
+    return conclude(intro+'\n\n'+entries.join('\n\n')+'\n\n'+(presented.some(o=>o.demo)?'El catálogo incluye planes de demostración. ':'')+'¿Cuál te interesa?');
   }
   let selected=matching.find(o=>o.departure.id===dialog.selected_departure)||available.find(o=>o.departure.id===dialog.selected_departure);
   if(!selected){dialog.selected_departure=null;this.saveDialog(job.owner,job.conversation_id,dialog);return conclude('Esa salida ya no está publicada. Revisemos otra opción disponible.');}
   dialog.commercial.selected=offerSnapshot(selected);dialog.commercial.active=true;
+  const departureInfo=catalogRequest?.showDate||recoveringCatalog
+   ? `La salida publicada es ${selected.trip.name}, el ${selected.departure.departure_date} desde ${selected.departure.origin}. `
+   : '';
   if(slots.days&&slots.days!==selected.trip.days){dialog.awaiting='package_confirmation';dialog.commercial.pending_question='package_confirmation';this.saveDialog(job.owner,job.conversation_id,dialog);return conclude(`Tengo presentes ${slots.adults||'los'} adultos${Number.isSafeInteger(slots.children_count)?' y '+slots.children_count+' menores':''}. Pediste ${slots.days} días; la salida publicada de ${selected.trip.name} tiene ${selected.trip.days} días y ${selected.trip.nights} noches. ¿Te sirve este paquete publicado o prefieres que el equipo revise otra duración?`);}
   if(slots.origin&&fold(slots.origin)!==fold(selected.departure.origin)){dialog.awaiting='origin_confirmation';dialog.commercial.pending_question='origin_confirmation';this.saveDialog(job.owner,job.conversation_id,dialog);return conclude(`La salida publicada de este plan es desde ${selected.departure.origin}. ¿Te sirve esa ciudad o prefieres que un asesor cotice otro origen?`);}
   if(slots.departure_date&&slots.departure_date!==selected.departure.departure_date){dialog.awaiting='departure_confirmation';dialog.commercial.pending_question='departure_confirmation';this.saveDialog(job.owner,job.conversation_id,dialog);return conclude(`La salida publicada de este plan es el ${selected.departure.departure_date}. ¿Te sirve esta fecha o prefieres que el equipo revise otra salida?`);}
   if(!Number.isSafeInteger(slots.adults)||slots.adults<1){dialog.awaiting='party';dialog.commercial.pending_question='party';dialog.commercial.selected={...dialog.commercial.selected,departure_id:selected.departure.id,destination:selected.trip.name,origin:selected.departure.origin,date:selected.departure.departure_date,days:selected.trip.days,nights:selected.trip.nights,demo:selected.demo};this.saveDialog(job.owner,job.conversation_id,dialog);const partyQuestion=Number.isSafeInteger(slots.party_total)&&slots.party_total>0?`Tengo anotados ${slots.party_total} viajeros. ¿Cuántos son adultos y, si viajan menores, qué edades tienen?`:`${selected.trip.name}, saliendo el ${selected.departure.departure_date} desde ${selected.departure.origin}. ¿Cuántos adultos viajan?`;return conclude(partyQuestion);}
-  if(!slots.children_known){dialog.awaiting=slots.children_present?'child_ages':'children';dialog.commercial.pending_question=dialog.awaiting;this.saveDialog(job.owner,job.conversation_id,dialog);const remaining=Number(slots.children_count)-slots.child_ages.length;return conclude(slots.children_present?(slots.child_ages.length&&remaining>0?`Tengo anotada${slots.child_ages.length===1?' la edad':'s las edades'}: ${slots.child_ages.join(', ')} años. ¿Qué edad${remaining===1?' tiene el menor restante':'es tienen los '+remaining+' menores restantes'}?`:`¿Qué edades tienen ${slots.children_count?'los '+slots.children_count:'los'} menores que viajarán?`):'¿Viajan menores? Si es así, dime sus edades; si no, escribe “solo adultos”.');}
+  if(!slots.children_known){
+   dialog.awaiting=slots.children_present?'child_ages':'children';
+   dialog.commercial.pending_question=dialog.awaiting;
+   this.saveDialog(job.owner,job.conversation_id,dialog);
+   if(!slots.children_present)return conclude(departureInfo+`Tengo anotados ${slots.adults} adulto(s). ¿Viajan menores? Si viajan, dime sus edades.`);
+   const remaining=Number(slots.children_count)-slots.child_ages.length;
+   return conclude(departureInfo+(slots.child_ages.length&&remaining>0
+    ? `Ya tengo estas edades: ${slots.child_ages.join(', ')} años. ¿Qué edad${remaining===1?' tiene el menor restante':'es tienen los '+remaining+' menores restantes'}?`
+    : `¿Qué edades tienen ${slots.children_count?'los '+slots.children_count:'los'} menores que viajarán?`));
+  }
   if(slots.child_ages.some(a=>a<2||a>11)){this.saveDialog(job.owner,job.conversation_id,dialog);return conclude('La tarifa infantil publicada cubre de 2 a 11 años. Para esas edades necesitamos que un asesor revise la tarifa apropiada antes de reservar.');}
-  if(!profile.name){dialog.awaiting='name';dialog.commercial.pending_question='name';this.saveDialog(job.owner,job.conversation_id,dialog);return conclude('¡Ese viaje va tomando forma! ¿A nombre de quién preparamos la solicitud?');}
+  if(!profile.name){dialog.awaiting='name';dialog.commercial.pending_question='name';this.saveDialog(job.owner,job.conversation_id,dialog);return conclude(departureInfo+'¿A nombre de quién preparamos la solicitud?');}
   if(!profile.email&&!profile.phone){dialog.awaiting='contact';dialog.commercial.pending_question='contact';this.saveDialog(job.owner,job.conversation_id,dialog);return conclude('Compárteme un correo o un teléfono con indicativo internacional para asociar la solicitud. Tus datos no se utilizan para fijar precios.');}
   if(!profile.consent_at){dialog.awaiting='consent';dialog.commercial.pending_question='consent';this.saveDialog(job.owner,job.conversation_id,dialog);return conclude('¿Autorizas a Turismo Tropical a guardar los datos que compartiste para atender esta solicitud y gestionar la reserva? Puedes consultar la información de privacidad del sitio antes de aceptar.');}
   selected=(await this.api('availability.get',{departure_id:selected.departure.id},this.op(job.id,'availability'))).data;

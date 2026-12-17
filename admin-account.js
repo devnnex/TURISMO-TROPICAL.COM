@@ -2,11 +2,21 @@
   'use strict';
   const login = document.querySelector('#loginForm');
   if (!login) return;
-  const resetStorageKey = 'tt:admin-reset-token';
-  let resetToken = new URLSearchParams(location.hash.slice(1)).get('reset') || sessionStorage.getItem(resetStorageKey) || '';
-  if (resetToken) {
-    sessionStorage.setItem(resetStorageKey, resetToken);
-    history.replaceState(null, '', location.pathname + location.search);
+  const linkKey={reset:'tt:admin-reset-token',setup:'tt:admin-setup-token'};
+  let link=readLink()||['setup','reset'].map(mode=>({mode,token:sessionStorage.getItem(linkKey[mode])})).find(entry=>entry.token);
+  function readLink() {
+    const fragment=new URLSearchParams(location.hash.slice(1));
+    for(const mode of ['setup','reset']){
+      const token=fragment.get(mode);
+      if(!token)continue;
+      clearLink();
+      sessionStorage.setItem(linkKey[mode],token);
+      history.replaceState(null,'',location.pathname+location.search);
+      return {mode,token};
+    }
+  }
+  function clearLink(){
+    Object.values(linkKey).forEach(key=>sessionStorage.removeItem(key));
   }
   function init(request) {
     let ownerSetup = false;
@@ -25,7 +35,7 @@
       login.hidden = false;
       login.reset();
       document.querySelector('#loginError').hidden = true;
-      resetToken = ''; sessionStorage.removeItem(resetStorageKey); history.replaceState(null,'',location.pathname + location.search);
+      link=undefined;clearLink();
       if(username)login.elements.username.value=username;
       success.textContent=message;
       success.hidden=!message;
@@ -37,26 +47,43 @@
     setupLink.textContent='Crear jefe';
     setupLink.hidden=true;
     document.querySelector('#loginError').before(setupLink);
-    setupLink.onclick=()=>open();
+    setupLink.onclick=()=>open('activate');
     function setSetup(required) {
-      const changed=ownerSetup!==(required===true);
       ownerSetup=required===true;
       setupLink.hidden=!ownerSetup;
       login.querySelector('[type=submit]').hidden=ownerSetup;
       document.querySelector('#loginHelp').hidden=ownerSetup;
-      if(resetToken&&changed)open();
+      for(const field of login.elements)if(field.tagName==='INPUT')field.closest('label').hidden=ownerSetup;
+      login.querySelector(':scope > p').textContent=ownerSetup?'Crea al jefe para habilitar el acceso a la agencia.':'Ingresa con tu correo o usuario y tu contraseña.';
     }
-    function open() {
-      const change = !!resetToken;
+    function open(mode) {
+      const setup=mode==='setup';
+      const change=setup||mode==='reset';
+      const activation=mode==='activate';
+      const token=link?.token;
+      const title=setup||activation?'Crear jefe':change?'Nueva contraseña':'Recupera tu acceso';
+      const emailField='<label>Correo electrónico<input type="email" autocomplete="username" name="email" placeholder="tu@correo.com" required maxlength="180"></label>';
+      const passwordFields='<label>'+ (setup?'Contraseña':'Nueva contraseña') +'<input autocomplete="new-password" name="password" type="password" required minlength="12" maxlength="256"></label><label>Repite la contraseña<input name="confirm" autocomplete="new-password" type="password" required maxlength="256"></label>';
+      const submitText=setup?'Crear jefe':change?'Guardar contraseña':'Enviar enlace';
       login.hidden = true;
       form.hidden = false;
       form.innerHTML = '<span class="login-symbol">'+TT.icon('shield-check')+'</span>'+
-        '<span class="eyebrow">TURISMO TROPICAL · ACCESO</span><h2>'+(ownerSetup?'Crear jefe':change?'Nueva contraseña':'Recupera tu acceso')+'</h2>'+
-        (change&&ownerSetup?'<label>Usuario nuevo<input name="username" autocomplete="username" pattern="[A-Za-z0-9][A-Za-z0-9._-]{2,39}" required maxlength="40"></label>':'')+
-        (change?'<p>Elige una contraseña única de al menos 12 caracteres.</p><label>Nueva contraseña<input autocomplete="new-password" name="password" type="password" required minlength="12" maxlength="256"></label><label>Repítela<input name="confirm" autocomplete="new-password" type="password" required maxlength="256"></label>':
-        '<p>Escribe el correo que vinculaste a tu cuenta de administrador.</p><label>Correo de recuperación<input type="email" autocomplete="email" name="email" placeholder="tu@correo.com" required maxlength="180"></label>')+
-        '<p role="status" hidden></p><button type="submit" class="primary login-submit">'+(change?(ownerSetup?'Crear jefe':'Guardar contraseña'):'Enviar enlace')+'</button>'+
-        '<button type="button" class="text-link account-back">Volver al inicio de sesión</button>';
+        '<span class="eyebrow">TURISMO TROPICAL · ACCESO</span><h2>'+title+'</h2>'+
+        (activation?'<p>Abre el enlace privado de activación para escribir el correo y la contraseña del jefe.</p>':
+          (change?(setup?'<p>Usarás este correo para iniciar sesión y recuperar tu acceso.</p>'+emailField:'')+
+          '<p>Elige una contraseña única de al menos 12 caracteres.</p>'+passwordFields:
+          '<p>Escribe el correo que vinculaste a tu cuenta de administrador.</p><label>Correo de recuperación<input type="email" autocomplete="email" name="email" placeholder="tu@correo.com" required maxlength="180"></label>')+
+          '<p role="status" hidden></p><button type="submit" class="primary login-submit">'+submitText+'</button>')+
+        '<button type="button" class="text-link account-back">Volver al acceso</button>';
+      const back=form.querySelector('.account-back');
+      back.onclick=()=>showLogin();
+      form.onsubmit=null;
+      form.oninput=null;
+      form.onchange=null;
+      form.noValidate=change;
+      if(activation){back.focus();return;}
+      const submit=form.querySelector('[type=submit]');
+      let busy=false;
       if(change){
         const password=form.elements.password,confirm=form.elements.confirm;
         const feedback=document.createElement('p');
@@ -64,7 +91,6 @@
         feedback.id='passwordMatch'; feedback.setAttribute('aria-live','polite');
         password.setAttribute('aria-describedby',feedback.id);
         confirm.setAttribute('aria-describedby',feedback.id);
-        form.noValidate=true;
         for(const field of [password,confirm]){
           const wrapper=document.createElement('span');
           wrapper.className='password-entry';field.after(wrapper);wrapper.append(field);
@@ -83,36 +109,32 @@
           feedback.textContent=!password.value&&!confirm.value?'':!long?'Escribe al menos 12 caracteres.':!confirm.value?'Repite la contraseña para confirmarla.':matches?'Las contraseñas coinciden.':'Las contraseñas no coinciden.';
           feedback.dataset.valid=String(matches&&long);
           confirm.setCustomValidity(confirm.value&&!matches?'Las contraseñas no coinciden.':'');
-          form.querySelector('[type=submit]').disabled=!(matches&&long);
+          submit.disabled=busy||!(matches&&long);
           confirm.setAttribute('aria-invalid',String(!!confirm.value&&!matches));
           return matches&&long;
         }
         form.oninput=validate;form.onchange=validate;validate();
-      }else {form.noValidate=false;form.oninput=null;form.onchange=null;}
-      form.querySelector('.account-back').onclick = ()=>showLogin();
+      }
       form.querySelector('input').focus();
       form.onsubmit = async event => {
         event.preventDefault();
         const values = Object.fromEntries(new FormData(form));
         const status = form.querySelector('[role=status]');
-        const submit = form.querySelector('[type=submit]');
+        if(busy||!form.reportValidity())return;
+        busy=true;
         submit.disabled = true;
         status.hidden = false;
         status.textContent = 'Un momento…';
         try {
           if (change) {
-            if (values.password !== values.confirm) throw Error('Las contraseñas no coinciden.');
-            if(!form.reportValidity())return;
-            const result=await request('/api/admin/reset',{token:resetToken,password:values.password,confirm:values.confirm,username:values.username});
+            const result=await request('/api/admin/'+mode,{token,password:values.password,confirm:values.confirm,...(setup?{email:values.email}:{})});
             if(result?.changed!==true)throw Error('No pudimos comprobar el cambio. Intenta de nuevo.');
-            sessionStorage.removeItem(resetStorageKey);
             sessionStorage.removeItem('tt:demo-session');
             localStorage.removeItem('turismo-tropical:admin:v1');
             localStorage.removeItem('tt:admin-scope');
             window.TT_REMOTE?.afterPasswordChange();
-            resetToken='';
             setSetup(false);
-            showLogin(result.created?'El jefe se creó correctamente. Ya puedes iniciar sesión.':'La contraseña se cambió correctamente. Ya puedes iniciar sesión.',result.username);
+            showLogin(setup?'El jefe se creó correctamente. Ya puedes iniciar sesión.':'La contraseña se cambió correctamente. Ya puedes iniciar sesión.',result.username);
             return;
           }
           await request('/api/admin/forgot',{email:values.email});
@@ -120,18 +142,25 @@
           submit.hidden = true;
         } catch (error) {
           status.textContent = error.message;
-          if(change && /venció|usó/.test(error.message)){
+          if(change && error.code==='LINK_INVALID'){
             const retry=document.createElement('button');retry.type='button';retry.className='text-link';
-            retry.textContent='Solicitar otro enlace'; retry.onclick=()=>{resetToken='';sessionStorage.removeItem(resetStorageKey);history.replaceState(null,'',location.pathname + location.search);open();};
+            retry.textContent=setup||ownerSetup?'Ver cómo activar':'Solicitar otro enlace';
+            retry.onclick=()=>{link=undefined;clearLink();open(setup||ownerSetup?'activate':'forgot');};
             status.append(' ',retry);
           }
         }
-        finally {if(change)form.oninput?.();else submit.disabled = false;}
+        finally {
+          busy=false;
+          if(change&&form.contains(submit))form.oninput?.();else submit.disabled=false;
+        }
       };
     }
-    document.querySelector('#loginHelp').onclick = open;
-    window.addEventListener('hashchange',()=>{const fresh=new URLSearchParams(location.hash.slice(1)).get('reset');if(fresh){resetToken=fresh;sessionStorage.setItem(resetStorageKey,fresh);history.replaceState(null,'',location.pathname + location.search);TTAdmin.setAuth(false);open();}});
-    if (resetToken) {TTAdmin.setAuth(false);open();}
+    document.querySelector('#loginHelp').onclick=()=>open('forgot');
+    window.addEventListener('hashchange',()=>{
+      const fresh=readLink();
+      if(fresh){link=fresh;TTAdmin.setAuth(false);open(link.mode);}
+    });
+    if(link){TTAdmin.setAuth(false);open(link.mode);}
     if (new URLSearchParams(location.search).has('updated')) {
       history.replaceState(null,'',location.pathname);
       showLogin('Contraseña actualizada. Ya puedes iniciar sesión.');
@@ -158,5 +187,5 @@
     };
     document.querySelector('.settings-grid aside')?.prepend(form);
   }
-  window.TTAccount = {init,mountSettings,get resetting(){return !!resetToken;}};
+  window.TTAccount = {init,mountSettings,get resetting(){return !!link;}};
 })();

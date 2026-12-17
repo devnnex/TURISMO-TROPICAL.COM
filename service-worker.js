@@ -1,6 +1,6 @@
 /* Cache app assets only. Never cache API responses, credentials or private records. */
 'use strict';
-const TT_CACHE = 'turismo-tropical-shell-v15';
+const TT_CACHE = 'turismo-tropical-shell-v16';
 const TT_SCOPE = self.registration.scope;
 const TT_ASSETS = [
   'index.html',
@@ -97,7 +97,7 @@ self.addEventListener('fetch', (event) => {
     return;
   }
   if (!TT_ASSET_SET.has(clean)) return;
-  if(url.pathname.endsWith('/integration-config.js')){
+  if(url.pathname.endsWith('/integration-config.js') || (url.search && /\/(?:admin-account|gateway-client)\.js$/.test(url.pathname))){
     event.respondWith(fetch(request).then(async response=>{if(response.ok)(await caches.open(TT_CACHE)).put(clean,response.clone());return response;}).catch(()=>caches.match(clean)));
     return;
   }

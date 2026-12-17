@@ -63,6 +63,7 @@ services:
       TT_N8N_AGENT_URL: http://n8n:5678/webhook/turismo-tropical-agent-v1
       TT_PUBLIC_ORIGIN: https://${CHAT_HOST:?}
       TT_PAGES_ORIGIN: https://devnnex.github.io
+      TT_AGENT_CONCURRENCY: ${TT_AGENT_CONCURRENCY:-6}
     volumes: [chatdata:/app/.runtime]
     mem_limit: 320m
     cpus: 0.75

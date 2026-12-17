@@ -1,7 +1,7 @@
 /* Isolated HTTP/browser integration. Runs actual Apps Script in memory; no real bookings or pushes. */
 'use strict';
-const fs=require('node:fs'),os=require('node:os'),path=require('node:path'),assert=require('node:assert/strict');
-const {createRuntime}=require('./apps-script-mock.cjs');const {createGateway,reportedModel}=require('../integration/gateway.cjs');const {bookingChangeAction}=require('../integration/advice.cjs');const {createServer}=require('../server.cjs');
+const fs=require('node:fs'),os=require('node:os'),path=require('node:path'),assert=require('node:assert/strict'),crypto=require('node:crypto');
+const {createRuntime}=require('./apps-script-mock.cjs');const {Store}=require('../integration/store.cjs');const {createGateway,reportedModel}=require('../integration/gateway.cjs');const {bookingChangeAction}=require('../integration/advice.cjs');const {createServer}=require('../server.cjs');
 (async()=>{
  const deliveries=[];
  assert.equal(bookingChangeAction('Quiero cancelar mi reserva TT-0123456789'),'cancel');
@@ -20,7 +20,12 @@ const {createRuntime}=require('./apps-script-mock.cjs');const {createGateway,rep
  assert.equal(reportedModel('gpt-4o-mini-unexpected',models),null);
  const root=fs.mkdtempSync(path.join(os.tmpdir(),'tt-http-')),runtime=createRuntime();runtime.state.clock=Date.now();runtime.call('instalarTurismoTropical');runtime.context.MailApp={getRemainingDailyQuota:()=>80,sendEmail:m=>deliveries.push(m)};
  fs.writeFileSync(path.join(root,'.env'),'TT_SESSION_SECRET=test-session-secret-for-isolated-tests-only\nTT_ADMIN_USER=owner\nTT_ADMIN_PASSWORD=test-owner-password\n');
- let gateway;gateway=createGateway({root,backendCall:(a,p,id,role)=>{runtime.state.clock=Date.now();return runtime.post(a,p,{id,role});},fetchWorkflow:async(url,options)=>{const job=gateway.store.ticket(JSON.parse(options.body).ticket);if(url.endsWith('turismo-tropical-stream-v1')){
+  const queueStore=new Store(path.join(root,'.runtime/fair-queue.sqlite'));
+  queueStore.addJob('busy-a','owner-a','conv-a',{section:'inspiration'});queueStore.runJob('busy-a');
+  queueStore.addJob('next-a','owner-a','conv-a',{section:'inspiration'});queueStore.addJob('first-b','owner-b','conv-b',{section:'inspiration'});queueStore.addJob('first-c','owner-c','conv-c',{section:'inspiration'});
+  const fairBatch=queueStore.pendingJobs(2,['owner-a']);assert.deepEqual(fairBatch.map(job=>job.owner),['owner-b','owner-c']);assert.equal(queueStore.runJob(fairBatch[0].id),true);assert.equal(queueStore.runJob(fairBatch[0].id),false);queueStore.close();
+  let truncateAdvice=false;let gateway;gateway=createGateway({root,backendCall:(a,p,id,role)=>{runtime.state.clock=Date.now();return runtime.post(a,p,{id,role});},fetchWorkflow:async(url,options)=>{const job=gateway.store.ticket(JSON.parse(options.body).ticket);if(url.endsWith('turismo-tropical-stream-v1')){
+     if(truncateAdvice){truncateAdvice=false;const response=await fetch(base+'/internal/agent/advice',{method:'POST',body:options.body});assert(response.ok);const {input}=await response.json();assert.equal(JSON.parse(input).message,'Quiero planear un viaje de naturaleza desde Bucaramanga en diciembre, somos dos.');const interrupted=new ReadableStream({start(ctrl){ctrl.enqueue(Buffer.from(JSON.stringify({type:'begin'})+'\n'));ctrl.enqueue(Buffer.from(JSON.stringify({type:'item',content:'Un momento, estoy'})+'\n'));ctrl.close();}});return new Response(interrupted);}
     const response=await fetch(base+'/internal/agent/advice',{method:'POST',body:options.body});
     assert(response.ok);
     const {input}=await response.json();
@@ -74,7 +79,14 @@ const {createRuntime}=require('./apps-script-mock.cjs');const {createGateway,rep
   await page.waitForFunction(()=>TT.read().conversations.some(c=>c.messages.at(-1)?.text==='En la montaña puedes caminar.'));
   assert.equal(await page.locator('.assistant .message-bubble').count(),1);
   assert.equal(await page.locator('.assistant .message-bubble').textContent(),'En la montaña puedes caminar.');
-  console.log('PASS Stream renders before completion, consumes the ticket once and saves one answer');
+   console.log('PASS Stream renders before completion, consumes the ticket once and saves one answer');
+   await page.waitForFunction(()=>document.querySelector('#typingIndicator').hidden);
+   truncateAdvice=true;await page.locator('#chatInput').fill('Quiero planear un viaje de naturaleza desde Bucaramanga en diciembre, somos dos.');await page.locator('#chatForm').evaluate(f=>f.requestSubmit());
+   await page.waitForFunction(()=>{const conversation=TT.read().conversations.find(item=>item.id===TurismoTropicalChat.getContext().conversation_id);return conversation?.messages.some(message=>message.role==='assistant'&&message.text.includes('naturaleza'));},undefined,{timeout:15000});
+   const recoveredJob=gateway.store.db.prepare('SELECT id FROM jobs ORDER BY rowid DESC LIMIT 1').get(),recovered=gateway.store.job(recoveredJob.id),recoveredReplyId='reply-'+crypto.createHash('sha256').update(recoveredJob.id).digest('hex').slice(0,40);
+   const recoveredConversation=gateway.store.record(recovered.owner,'conversations',recovered.conversation_id),recoveredReplies=recoveredConversation.messages.filter(message=>message.role==='assistant'&&message.id===recoveredReplyId);
+   assert.equal(recovered.status,'completed');assert.equal(recoveredReplies.length,1);assert(recoveredReplies[0].text.includes('naturaleza'));assert(!recoveredReplies[0].text.includes('interrumpi'));assert.equal(gateway.store.db.prepare("SELECT COUNT(*) AS n FROM events WHERE type='chat.failed'").get().n,0);
+   console.log('PASS An interrupted partial stream is replaced by one coherent saved answer without asking the traveler to resend');
   await page.locator('[data-section="national"]').click();
   async function say(text,expected){await page.locator('#chatInput').fill(text);await page.locator('#chatForm').evaluate(f=>f.requestSubmit());try{await page.waitForFunction(t=>document.querySelector('#messages').textContent.includes(t),expected,{timeout:15000});}catch(e){console.error('EXPECTED',expected,'UI',await page.locator('#messages').textContent(),'JOBS',gateway.store.db.prepare('SELECT id,status,error FROM jobs').all(),'SYNC',await page.evaluate(()=>TT.sync.getStatus()));throw e;}await page.waitForFunction(()=>document.querySelector('#typingIndicator').hidden);}
   await say('Quiero viajar a Cartagena','Cuántos adultos');await say('Somos dos adultos y sin menores','nombre');await say('Me llamo Ana Ejemplo, mi correo es ana-gateway@example.com','Autorizas');await say('Sí autorizo','Total final de ejemplo');

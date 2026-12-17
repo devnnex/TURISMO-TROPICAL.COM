@@ -7,6 +7,7 @@ class Store{
  CREATE TABLE IF NOT EXISTS records(owner TEXT NOT NULL,collection TEXT NOT NULL,id TEXT NOT NULL,version INTEGER NOT NULL,data TEXT NOT NULL,PRIMARY KEY(owner,collection,id));
  CREATE TABLE IF NOT EXISTS mutations(id TEXT PRIMARY KEY,owner TEXT NOT NULL,hash TEXT NOT NULL,result TEXT);
  CREATE TABLE IF NOT EXISTS jobs(id TEXT PRIMARY KEY,owner TEXT NOT NULL,conversation_id TEXT NOT NULL,body TEXT NOT NULL,status TEXT NOT NULL,ticket TEXT NOT NULL,attempts INTEGER NOT NULL DEFAULT 0,next_run INTEGER NOT NULL DEFAULT 0,error TEXT,result TEXT);
+ CREATE INDEX IF NOT EXISTS jobs_pending_idx ON jobs(status,next_run,owner);
  CREATE TABLE IF NOT EXISTS events(seq INTEGER PRIMARY KEY AUTOINCREMENT,owner TEXT NOT NULL,admin_only INTEGER NOT NULL,type TEXT NOT NULL,data TEXT NOT NULL,dedupe TEXT UNIQUE NOT NULL,at TEXT NOT NULL);
  CREATE TABLE IF NOT EXISTS subscriptions(endpoint TEXT PRIMARY KEY,owner TEXT NOT NULL,device_id TEXT NOT NULL,data TEXT NOT NULL);
  CREATE TABLE IF NOT EXISTS pushes(k TEXT PRIMARY KEY,at TEXT NOT NULL);
@@ -34,9 +35,15 @@ class Store{
  addJob(id,owner,conversationId,body){const ticket=crypto.randomBytes(32).toString('base64url');this.db.prepare("INSERT OR IGNORE INTO jobs(id,owner,conversation_id,body,status,ticket) VALUES(?,?,?,?,'pending',?)").run(id,owner,conversationId,JSON.stringify(body),ticket);return this.job(id);}
  job(id){const r=this.db.prepare('SELECT * FROM jobs WHERE id=?').get(id);return r?{...r,body:JSON.parse(r.body),result:r.result?JSON.parse(r.result):null}:null;}
  ticket(ticket){if(typeof ticket!=='string'||ticket.length<32||ticket.length>100)return null;const r=this.db.prepare('SELECT id FROM jobs WHERE ticket=?').get(ticket);return r?this.job(r.id):null;}
- pendingJobs(){return this.db.prepare("SELECT id FROM jobs WHERE status='pending' AND next_run<=? ORDER BY rowid LIMIT 3").all(Date.now()).map(r=>this.job(r.id));}
- runJob(id){this.db.prepare("UPDATE jobs SET status='running',attempts=attempts+1 WHERE id=? AND status='pending'").run(id);}
- retryJob(id,error){const job=this.job(id);this.db.prepare('UPDATE jobs SET status=?,next_run=?,error=? WHERE id=?').run(job.attempts>=6?'failed':'pending',Date.now()+Math.min(60000,2**job.attempts*1000),String(error).slice(0,300),id);}
+ pendingJobs(limit=6,excludedOwners=[]){
+  const now=Date.now(),owners=[...new Set((Array.isArray(excludedOwners)?excludedOwners:[]).filter(v=>typeof v==='string'&&v))];
+  const exclusion=owners.length?' AND owner NOT IN ('+owners.map(()=>'?').join(',')+')':'';
+  const max=Math.max(1,Math.min(12,Math.trunc(Number(limit)||6)));
+  const rows=this.db.prepare(`SELECT j.id FROM jobs j JOIN (SELECT owner,MIN(rowid) AS first_rowid FROM jobs WHERE status='pending' AND next_run<=?${exclusion} GROUP BY owner) ready ON ready.first_rowid=j.rowid ORDER BY j.rowid LIMIT ?`).all(now,...owners,max);
+  return rows.map(row=>this.job(row.id));
+ }
+ runJob(id){return this.db.prepare("UPDATE jobs SET status='running',attempts=attempts+1 WHERE id=? AND status='pending'").run(id).changes===1;}
+ retryJob(id,error){const job=this.job(id);if(!job)return;const attempts=Number(job.attempts)||1;this.db.prepare("UPDATE jobs SET status='pending',next_run=?,error=? WHERE id=?").run(Date.now()+Math.min(300000,1000*2**Math.min(attempts,8)),String(error).slice(0,300),id);}
  finishJob(id,result){this.db.prepare("UPDATE jobs SET status='completed',result=?,error=NULL WHERE id=?").run(JSON.stringify(result),id);}
  listSubscriptions(){return this.db.prepare("SELECT subscriptions.* FROM subscriptions JOIN sessions ON subscriptions.owner=sessions.id WHERE sessions.role='admin' AND sessions.expires>?").all(Date.now()).map(r=>({...JSON.parse(r.data),owner_id:r.owner}));}
  saveSubscription(v){this.db.prepare('INSERT INTO subscriptions VALUES(?,?,?,?) ON CONFLICT(endpoint) DO UPDATE SET owner=excluded.owner,device_id=excluded.device_id,data=excluded.data').run(v.endpoint,v.owner_id,v.device_id,JSON.stringify(v));}

@@ -3,7 +3,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const {createHash} = require('node:crypto');
 const {approvedKnowledge} = require('../agent/policy.cjs');
-const {extractDiscovery} = require('./travel-discovery.cjs');
+const {extractDiscovery,proposeDiscovery} = require('./travel-discovery.cjs');
 const prompt = fs.readFileSync(path.join(__dirname,'../agent/advisor-prompt.md'),'utf8');
 const fold = s => s.normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase();
 
@@ -175,4 +175,53 @@ async function runAdvice({job,controller,store,config,fetchWorkflow,publish,cont
   controller.saveDialog(job.owner,job.conversation_id,dialog);
   return controller.saveAdvice(job,message,plan.handoff);
 }
-module.exports = {planAdvice,runAdvice,readAdvice,needsOperation,bookingChangeAction};
+function recoveryAdvice(plan) {
+  let input={};
+  try { input=JSON.parse(plan?.context?.input||'{}'); } catch {}
+  const message=String(input.message||'').trim(), text=fold(message), section=input.section||'inspiration';
+  const knowledge=Array.isArray(input.knowledge)?input.knowledge:[];
+  const reviewed=knowledge.find(item=>item.section===section&&fold(String(item.question||''))===text&&typeof item.answer==='string'&&item.answer.trim());
+  if(reviewed)return reviewed.answer.trim().slice(0,1800);
+  if(/^(hola|buenas|buenos dias|buenas tardes|buenas noches|hola tropi)[!. ]*$/.test(text))
+    return '¡Hola! Soy Tropi, de Turismo Tropical. ¿Qué destino te gustaría conocer y desde qué ciudad viajarías?';
+  if(/^(?:(?:muchas |mil )?gracias|feliz dia|muy amable|hasta luego|chao|adios|eso es todo|no gracias|igualmente|buen dia|buenas noches)(?:[!., ]|$)/.test(text))
+    return '¡Con gusto! Cuando quieras seguimos planeando tu viaje. ¿Hay algo más en lo que te pueda ayudar?';
+  const booking=input.booking;
+  if(section==='bookings') {
+    if(booking?.reference)return `Veo la reserva ${booking.reference} para ${booking.destination}, con estado ${booking.status}. Si necesitas cambiarla, cuéntame qué ajuste solicitas y el equipo de Turismo Tropical te orientará.`;
+    return 'Puedo ayudarte con una reserva de viaje. Compárteme el código de reserva para revisar qué gestión necesitas.';
+  }
+  const labels={national:'un viaje por Colombia',international:'un viaje internacional',getaways:'una escapada',flights:'un vuelo',inspiration:'tu viaje'};
+  const memory=input.travel_memory||plan?.memory||{};
+  const destination=String(memory.selected_region||memory.destination||booking?.destination||'').trim();
+  const preference=Array.isArray(memory.preferences)&&memory.preferences.length?String(memory.preferences[0]):'';
+  const preferences={nature:'naturaleza',beach:'playa',adventure:'aventura',city:'cultura y ciudad',relax:'descanso'};
+  const acknowledgement=[preference&&preferences[preference],memory.origin&&`salida desde ${String(memory.origin)}`]
+    .filter(Boolean).join(', ');
+  if(/precio|tarifa|cu[aá]nto cuesta|cu[aá]nto vale|cupos?|disponibilidad/.test(text))
+    return `Para darte un precio y disponibilidad precisos debo consultar una salida publicada; no voy a inventar esos datos. ¿Qué destino, fecha aproximada y ciudad de salida tienes en mente?`;
+  if(/visa|pasaporte|requisito|vacuna|documentaci[oó]n/.test(text))
+    return 'Los requisitos pueden cambiar según el destino, la nacionalidad y las fechas. Para orientarte con información vigente, dime a qué país viajarías, cuál es tu nacionalidad y para cuándo planeas el viaje.';
+  if(section==='flights')
+    return 'Te ayudo a preparar la solicitud del vuelo. ¿Cuál es el origen, el destino y la fecha aproximada? También dime cuántas personas viajarían.';
+  if(section==='inspiration') {
+    const guided=proposeDiscovery({message,memory});
+    if(typeof guided.reply==='string'&&guided.reply.trim()){
+      const facts=[];
+      if(preferences[preference])facts.push(preferences[preference]);
+      if(memory.origin)facts.push('sales desde '+String(memory.origin));
+      if(Number.isSafeInteger(memory.party_total)&&memory.party_total>0)facts.push(`viajan ${memory.party_total} ${memory.party_total===1?'persona':'personas'}`);
+      if(memory.dates_text)facts.push('época '+String(memory.dates_text));
+      const context=facts.length?'Tengo presente que buscas '+facts.join(', ')+'.':'';
+      return [context,guided.reply.trim()].filter(Boolean).join('\n\n').slice(0,1800);
+    }
+  }
+  if(section==='international'&&destination)
+    return `Sigo contigo para planear tu viaje a ${destination}${acknowledgement?`; tengo presente ${acknowledgement}`:''}. ¿En qué fecha aproximada te gustaría viajar?`;
+  if(destination)
+    return `Sigo contigo para organizar ${destination}${acknowledgement?` y tengo presente ${acknowledgement}`:''}. ¿Qué fecha o época tienes en mente?`;
+  if(acknowledgement)
+    return `Entiendo que buscas ${acknowledgement}. Para orientarte con opciones de ${labels[section]||'viaje'}, ¿qué destino tienes en mente?`;
+  return `Claro, te ayudo con ${labels[section]||'tu viaje'}. Para orientarte sin asumir precios ni cupos, ¿qué destino y fechas aproximadas tienes en mente?`;
+}
+module.exports = {planAdvice,runAdvice,readAdvice,needsOperation,bookingChangeAction,recoveryAdvice};

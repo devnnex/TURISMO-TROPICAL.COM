@@ -9,7 +9,7 @@
     credentials: 'same-origin',
     pollIntervalMs: 15000,
     pendingPollIntervalMs: 1000,
-    replyTimeoutMs: 180000,
+    replyTimeoutMs: 45000,
     requestTimeoutMs: 25000,
     maxAttempts: 8,
   };
@@ -334,6 +334,7 @@
         const conversation = (TT.read().conversations || []).find((record) => record.id === conversationId);
         pendingReplies.set(conversationId, {
           startedAt: Date.now(),
+          waitingNotifiedAt: 0,
           knownIds: new Set(
             item.knownAssistantIds ||
               (conversation?.messages || [])
@@ -420,27 +421,12 @@
     const conversations = TT.read().conversations || [];
     for (const [conversationId, pending] of pendingReplies) {
       const conversation = conversations.find((record) => record.id === conversationId);
-      if (
-        (conversation?.messages || []).some(
-          (message) => message.role === 'assistant' && message.id && !pending.knownIds.has(message.id),
-        )
-      ) {
+      if ((conversation?.messages || []).some((message) => message.role === 'assistant' && message.id && !pending.knownIds.has(message.id))) {
         pendingReplies.delete(conversationId);
-        window.dispatchEvent(
-          new CustomEvent('tt:chat-complete', { detail: { conversation_id: conversationId } }),
-        );
-      } else if (Date.now() - pending.startedAt >= Math.max(30000, Number(config.replyTimeoutMs) || 180000)) {
-        pendingReplies.delete(conversationId);
-        window.dispatchEvent(
-          new CustomEvent('tt:chat-error', {
-            detail: {
-              conversation_id: conversationId,
-              code: 'REPLY_TIMEOUT',
-              message:
-                'La agencia sigue procesando tu respuesta. Conservamos la conversación; puedes volver a consultarla en un momento.',
-            },
-          }),
-        );
+        window.dispatchEvent(new CustomEvent('tt:chat-complete', { detail: { conversation_id: conversationId } }));
+      } else if (!pending.waitingNotifiedAt && Date.now() - pending.startedAt >= Math.max(30000, Number(config.replyTimeoutMs) || 45000)) {
+        pending.waitingNotifiedAt = Date.now();
+        window.dispatchEvent(new CustomEvent('tt:chat-waiting', { detail: { conversation_id: conversationId, message: 'Tropi sigue atendiendo tu mensaje. No hace falta enviarlo de nuevo; la respuesta aparecerá aquí.' } }));
       }
     }
   }

@@ -2,7 +2,7 @@
 const fs=require('node:fs');const path=require('node:path');const crypto=require('node:crypto');
 const {Store}=require('./store.cjs');const {runAgentJob}=require('./job-runner.cjs');const {Controller,GatewayError,hash}=require('./controller.cjs');const {createPushService}=require('./push-service.cjs');
 const {createAccount}=require('./account.cjs');
-const {planAdvice,runAdvice}=require('./advice.cjs');
+const {planAdvice,runAdvice,recoveryAdvice}=require('./advice.cjs');
 const sections=['inspiration','national','international','getaways','flights','bookings'];
 const parseEnv=file=>{try{return Object.fromEntries(fs.readFileSync(file,'utf8').split(/\r?\n/).filter(s=>/^\s*[A-Z][A-Z0-9_]*\s*=/.test(s)).map(s=>{const i=s.indexOf('=');return[s.slice(0,i).trim(),s.slice(i+1).trim().replace(/^(['"])(.*)\1$/,'$2')];}));}catch{return {};}};
 const json=(res,status,data)=>{res.writeHead(status,{'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store','X-Content-Type-Options':'nosniff'});res.end(JSON.stringify(data));};
@@ -57,27 +57,43 @@ function createGateway({root,store:providedStore,backendCall,fetchWorkflow=fetch
  function origin(req){const given=req.headers.origin;if(given&&!fromPages(req)&&given!==config().publicOrigin&&given!==`http://${req.headers.host}`)throw new GatewayError('ORIGIN_DENIED','Origen no autorizado.',false,403);}
  function limit(req,key,max=120){const id=key+':'+((process.env.TT_PAGES_ORIGIN&&req.headers['x-tropi-client-ip'])||req.socket.remoteAddress||''),old=rate.get(id)||{n:0,until:Date.now()+60000};if(old.until<Date.now()){old.n=0;old.until=Date.now()+60000;}old.n++;rate.set(id,old);if(rate.size>2000){for(const [k,v]of rate)if(v.until<Date.now())rate.delete(k);}if(old.n>max)throw new GatewayError('RATE_LIMIT','Espera un momento antes de continuar.',true,429);}
  const contexts=new Map();
- async function handleTurn(job) {
-  const plan=planAdvice(job,controller);
-  if(!plan){
-   const prepared=await controller.prepare(job);
-   if(!prepared.requires_model)return controller.complete(job,null);
-   return runAgentJob({job,store,controller,config,fetchWorkflow,inflight});
+  function operationRecoveryReply(job){
+   let text='';try{const conversation=controller.assertConversation(job.owner,job.conversation_id),message=[...(conversation?.messages||[])].reverse().find(item=>item.role==='user'&&item.id===job.body.user_message_id);text=String(message?.text||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase();}catch{}
+   if(/pague|pago|transfer|comprobante|reembolso/.test(text))return 'Gracias por avisarme. Tu mensaje quedó guardado, pero todavía no puedo verificar el movimiento. No marcaré el pago como recibido ni haré otro cobro sin confirmación.';
+   if(/acepto|confirmo|reserv|apartar|cotiz|precio|cupo|disponibilidad/.test(text))return 'Tu solicitud quedó guardada. No confirmaré, cobraré ni apartaré un viaje hasta verificar disponibilidad y condiciones. No necesitas enviar el mensaje otra vez.';
+   return 'Tu mensaje quedó guardado en esta conversación. Ahora mismo no puedo verificar la información necesaria, así que no voy a inventar una respuesta ni confirmar cambios. Puedes continuar aquí; no hace falta reenviarlo.';
   }
-  try {
-   return await runAdvice({job,controller,store,config,fetchWorkflow,publish,contexts,plan});
-  } catch(error) {
-   if(store.job(job.id).status==='completed')return;
-   // No invented answer, repeated charges or replay of half an interrupted response.
-   store.db.prepare("UPDATE jobs SET status='failed',error=? WHERE id=?").run(
-    /^ADVICE_[A-Z_]+$/.test(error.message)?error.message:'ADVICE_UNAVAILABLE',job.id);
-   const detail={conversation_id:job.conversation_id,user_message_id:job.body.user_message_id,
-    message:'Se interrumpió la respuesta de Tropi. Tu mensaje sigue en el chat. Vuelve a enviarlo para reintentar.'};
-   if(store.emit(job.owner,'chat.failed',detail,'chat.failed:'+job.id))publish(job.owner,'chat.failed',detail);
+  // Recover model outages locally and retain critical actions on the retryable path.
+  async function handleTurn(job) {
+   let plan=null,planningError=null;
+   try{plan=planAdvice(job,controller);}catch(error){planningError=error;}
+   try{
+    if(plan)return await runAdvice({job,controller,store,config,fetchWorkflow,publish,contexts,plan});
+    if(planningError)throw planningError;
+    const prepared=await controller.prepare(job);
+    if(!prepared.requires_model)return controller.complete(job,null);
+    return await runAgentJob({job,store,controller,config,fetchWorkflow,inflight});
+   }catch(error){
+    const current=store.job(job.id);if(current?.status==='completed')return current.result;
+    if(plan?.changeRequest)throw error;
+    store.set('inference:'+job.id,{workflow:plan?'turismo-tropical-stream-v1':'turismo-tropical-agent-v1',valid:false,reason:'local_recovery',at:new Date().toISOString()});
+    if(plan){
+     const text=recoveryAdvice(plan);
+     return controller.saveAdvice(job,{id:'reply-'+crypto.createHash('sha256').update(job.id).digest('hex').slice(0,40),role:'assistant',at:new Date().toISOString(),text});
+    }
+    try{
+     if(!store.get('prepared:'+job.id))await controller.prepare(job);
+     return await controller.complete(job,null);
+    }catch(recoveryError){
+     if(store.job(job.id)?.status==='completed')return store.job(job.id).result;
+     store.set('inference:'+job.id,{workflow:'local-recovery',valid:false,reason:String(recoveryError.code||'RECOVERY_FAILED').slice(0,100),at:new Date().toISOString()});
+     return controller.saveAdvice(job,{id:'reply-'+crypto.createHash('sha256').update(job.id).digest('hex').slice(0,40),role:'assistant',at:new Date().toISOString(),text:operationRecoveryReply(job)});
+    }
+   }
   }
- }
- function worker(){clearTimeout(workerTimer);if(stopped)return;void controller.syncAdvice().catch(()=>{});for(const job of store.pendingJobs()){if(runningOwners.has(job.owner)||runningOwners.size>=3)continue;runningOwners.add(job.owner);store.runJob(job.id);(async()=>{try{await handleTurn(job);}catch(error){if(store.job(job.id).status!=='completed'){store.retryJob(job.id,error.code||error.message||'N8N_UNAVAILABLE');if(store.job(job.id).status==='failed'){const detail={conversation_id:job.conversation_id,message:'El asistente necesita que el equipo revise este mensaje. Tu solicitud sigue guardada.'};if(store.emit(job.owner,'chat.failed',detail,'chat.failed:'+job.id))publish(job.owner,'chat.failed',detail);}}}finally{runningOwners.delete(job.owner);}})();}workerTimer=setTimeout(worker,500);workerTimer.unref();}
- store.recoverWhatsAppQueues();worker();
+  function worker(){clearTimeout(workerTimer);if(stopped)return;void controller.syncAdvice().catch(()=>{});const concurrency=agentConcurrency();for(const job of store.pendingJobs(concurrency,[...runningOwners])){if(runningOwners.has(job.owner)||runningOwners.size>=concurrency)continue;if(!store.runJob(job.id))continue;runningOwners.add(job.owner);(async()=>{try{await handleTurn(job);}catch(error){if(store.job(job.id)?.status!=='completed'){store.retryJob(job.id,error.code||error.message||'N8N_UNAVAILABLE');const detail={conversation_id:job.conversation_id,user_message_id:job.body.user_message_id,message:'Tu mensaje sigue guardado. Tropi continúa verificando la información; no hace falta que lo envíes otra vez.'};if(store.emit(job.owner,'chat.waiting',detail,'chat.waiting:'+job.id))publish(job.owner,'chat.waiting',detail);}}finally{runningOwners.delete(job.owner);}})();}workerTimer=setTimeout(worker,500);workerTimer.unref();}
+  function agentConcurrency(){const e={...parseEnv(path.join(root,'.env')),...process.env},requested=Number(e.TT_AGENT_CONCURRENCY||6);return Math.max(1,Math.min(12,Math.floor(Number.isFinite(requested)&&requested>0?requested:6)));}
+  store.recoverWhatsAppQueues();worker();
  let pushBusy=false;const pushTimer=setInterval(async()=>{if(pushBusy||stopped)return;pushBusy=true;try{for(const item of store.pendingPush()){try{const result=await (item.data.change_request ? push.sendChangeRequest(item.data) : item.data.request ? push.sendRequest(item.data) : push.sendBooking(item.data));store.finishPush(item.k,Number(result.failed||0)>0);}catch{store.finishPush(item.k,true);}}}finally{pushBusy=false;}},1200);pushTimer.unref();
  const epoch=store.get('epoch')||store.set('epoch',crypto.randomUUID());
  // Poll only while an authenticated operator is using the dashboard.

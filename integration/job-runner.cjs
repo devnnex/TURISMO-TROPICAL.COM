@@ -9,7 +9,7 @@ async function runAgentJob({job,store,controller,config,fetchWorkflow,inflight,b
   }
  }
  const abort=new AbortController();let timer;let fallbackUsed=false;
- const request=(async()=>{const response=await fetchWorkflow(config().n8nUrl,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({ticket:job.ticket}),signal:AbortSignal.any([abort.signal,AbortSignal.timeout(120000)])});const result=await response.json();if(!response.ok||!result.ok)throw Error(result.error?.code||'N8N_EXECUTION');if(store.job(job.id).status!=='completed')throw Error('N8N_NOT_COMMITTED');return result;})();
+ const request=(async()=>{const response=await fetchWorkflow(config().n8nUrl,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({ticket:job.ticket}),signal:AbortSignal.any([abort.signal,AbortSignal.timeout(45000)])});const result=await response.json();if(!response.ok||!result.ok)throw Error(result.error?.code||'N8N_EXECUTION');if(store.job(job.id).status!=='completed')throw Error('N8N_NOT_COMMITTED');return result;})();
  const fallback=new Promise((resolve,reject)=>{timer=setTimeout(async()=>{
   const prepared=store.get('prepared:'+job.id);if(!prepared?.exploring||store.job(job.id).status==='completed')return;
   try{

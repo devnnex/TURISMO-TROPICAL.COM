@@ -110,6 +110,10 @@ const base = process.env.TEST_URL || 'http://127.0.0.1:4173';
         data.reply_pending = true;
         return route.fulfill({ json: { ok: true, data } });
       }
+      if (mode === 'stalled' && request.payload.intent.type === 'chat.reply.request') {
+        data.reply_pending = true;
+        return route.fulfill({ json: { ok: true, data } });
+      }
       if (request.payload.intent.type === 'chat.reply.request')
         data.reply = {
           conversation_id: request.payload.intent.conversation_id,
@@ -288,6 +292,45 @@ const base = process.env.TEST_URL || 'http://127.0.0.1:4173';
     console.log(
       'PASS A reply arriving before its mutation acknowledgment does not leave a phantom pending poll',
     );
+    mode = 'stalled';
+    await page.evaluate(() => {
+      window.__chatWaiting = 0;
+      window.addEventListener('tt:chat-waiting', () => window.__chatWaiting++);
+      const conversation = TT.read().conversations.find((c) =>
+        (c.messages || []).some((m) => m.id === 'server-polled-reply'),
+      );
+      TT.sync.requestReply({ conversation_id: conversation.id, section: conversation.section });
+    });
+    await page.waitForFunction(() => TT.sync.getStatus().polling.pendingReplies === 1);
+    await page.evaluate(() => {
+      window.__realDateNow = Date.now.bind(Date);
+      Date.now = () => window.__realDateNow() + 60000;
+    });
+    await page.waitForFunction(() => window.__chatWaiting === 1, { timeout: 5000 });
+    assert.equal(await page.evaluate(() => TT.sync.getStatus().polling.pendingReplies), 1);
+    await page.evaluate(() => {
+      Date.now = window.__realDateNow;
+      delete window.__realDateNow;
+    });
+    asyncReply = await page.evaluate(() =>
+      TT.read().conversations.find((c) => (c.messages || []).some((m) => m.id === 'server-polled-reply')).id,
+    );
+    await page.evaluate(
+      (conversationId) => {
+        TT.sync.applyUpdates([{
+          collection: 'conversations',
+          version: 9,
+          record: {
+            id: conversationId,
+            messages: [{ id: 'server-late-reply', role: 'assistant', text: 'Respuesta que llegó después de la espera.', at: new Date().toISOString() }],
+          },
+        }]);
+      },
+      asyncReply,
+    );
+    await page.waitForFunction(() => TT.sync.getStatus().polling.pendingReplies === 0);
+    assert.equal(await page.evaluate(() => window.__chatWaiting), 1);
+    console.log('PASS A slow reply shows a waiting status and remains pending until the answer arrives');
     mode = 'conflict';
     await page.evaluate(() =>
       TT.update((d) => {

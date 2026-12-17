@@ -191,6 +191,16 @@
     } else notices.set(id,detail.message || 'No pudimos terminar la respuesta. Puedes volver a escribirnos.');
     renderConversation();
   });
+  function showWaitingStatus(detail) {
+    const id=detail?.conversation_id;
+    if(!id||!pending.has(id))return;
+    notices.set(id,detail.message||'Tropi sigue atendiendo tu mensaje. No hace falta enviarlo de nuevo; la respuesta aparecerá aquí.');
+    renderProgress(currentConversation());
+  }
+  window.addEventListener('tt:chat-waiting',({detail})=>showWaitingStatus(detail));
+  window.addEventListener('tt:gateway-events',({detail})=>{
+    for(const event of detail||[])if(event.type==='chat.waiting')showWaitingStatus(event.detail);
+  });
   window.addEventListener('resize',()=>{if(innerWidth>760&&$('#travelSidebar').classList.contains('open'))sidebar(false);});
   // Integration seam: call this when wiring the workflow, with no other section's history.
   window.TurismoTropicalChat={getContext(){const conv=currentConversation();return {source:'turismo-tropical-web',session_id:read().clientSession?.id||null,conversation_id:conv?.id||null,section:active,section_label:section(active).title,messages:(conv?.messages||[]).map(({role,text,at})=>({role,content:text,timestamp:at})),context:read().contexts?.[active]?.instructions||''};}};

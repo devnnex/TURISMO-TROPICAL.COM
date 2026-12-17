@@ -13,6 +13,7 @@ for (const file of [
   'chat-experience.js',
   'integration/travel-discovery.cjs',
   'integration/advice.cjs',
+  'integration/commercial-continuity.cjs',
   'integration/job-runner.cjs',
   'integration/conversation-buffer.cjs',
   'admin-assistant.js',

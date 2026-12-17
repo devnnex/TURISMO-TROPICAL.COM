@@ -86,7 +86,10 @@ function createAccount({store,config,backendCall}) {
     return {changed:true};
   }
   function queue(booking) {
-    if(booking.status==='confirmed')db.prepare('INSERT OR IGNORE INTO booking_mail(id) VALUES(?)').run(booking.id);
+    if(booking.status!=='confirmed')return {queued:false,status:'not_confirmed'};
+    db.prepare('INSERT OR IGNORE INTO booking_mail(id) VALUES(?)').run(booking.id);
+    const row=db.prepare('SELECT sent FROM booking_mail WHERE id=?').get(booking.id);
+    return {queued:true,sent:row?.sent===1};
   }
   async function flush() {
     if(delivering)return;

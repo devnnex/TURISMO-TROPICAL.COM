@@ -4,14 +4,16 @@ const path = require('node:path');
 const {createHash} = require('node:crypto');
 const {approvedKnowledge} = require('../agent/policy.cjs');
 const {extractDiscovery,proposeDiscovery} = require('./travel-discovery.cjs');
+const {classifyCommercialReply,commercialReply,commercialState} = require('./commercial-continuity.cjs');
 const prompt = fs.readFileSync(path.join(__dirname,'../agent/advisor-prompt.md'),'utf8');
 const fold = s => s.normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase();
 
 // The model may advise. Only the existing transaction controller can take actions.
 function needsOperation(message, section, dialog) {
   const s = fold(message).trim();
-  if (/^(?:(?:muchas |mil )?gracias|feliz dia|muy amable|hasta luego|chao|adios|eso es todo|no gracias|igualmente|buen dia|buenas noches)(?:[!., ]|$)/.test(s) &&
-      !/acept|confirm|cancel|cambi|modific|elimin|pague/.test(s)) return false;
+  const commercial=classifyCommercialReply(message,commercialState(dialog));
+  if (commercial?.type==='reserve'||commercial?.type==='advance') return true;
+  if (commercial) return false;
   if (/\btt-[a-f0-9]{10}\b/i.test(s)) return false;
   if ((dialog.booking_id || dialog.lookup_reference) && /cancel|elimin|borrar|editar|modific|cambiar|reprogram|anular/.test(s)) return false;
   const active = !dialog.booking_id && (dialog.offer || dialog.pending_booking_id || dialog.awaiting);
@@ -22,6 +24,7 @@ function needsOperation(message, section, dialog) {
       !/^(?:¿?como (?:puedo |hago para )?|¿?donde (?:puedo )?|¿?que significa )/.test(s)) return true;
   if (/\b(mi reserva|mis reservas|otra reserva|nueva reserva|confirmo la reserva|estado de (?:la |mi )?reserva)\b/.test(s)) return true;
   if (dialog.offers?.length && /^(?:la |el |opcion |la opcion )?(?:\d+|primera|segunda|tercera)[.! ]*$/.test(s)) return true;
+  if (dialog.commercial?.active && /\b(?:otra opcion|otro paquete|otra alternativa|muestrame otra|ver otros planes|ver otras opciones)\b/.test(s)) return true;
   return /^(?:(?:quiero |deseo )?(?:viajar |ir )?a )?(?:cartagena|san andres|santa marta|punta cana)[.! ]*$/.test(s)
     && ['national','international','getaways'].includes(section);
 }
@@ -61,6 +64,10 @@ function planAdvice(job, controller) {
   const profile = controller.profile(owner);
   const clean = text => controller.sanitize(text,profile);
   const message = clean(last.text);
+  const commercialContext=commercialState(dialog),commercialAction=classifyCommercialReply(last.text,commercialContext);
+  if(commercialAction&&commercialAction.type!=='reserve'&&commercialAction.type!=='advance')
+    return {commercialReply:commercialReply(commercialAction),commercialAction,commercialContext,context:{}};
+  if(commercialAction&&(commercialAction.type==='reserve'||commercialAction.type==='advance'))return null;
   const code=last.text.match(/\bTT-[a-f0-9]{10}\b/i)?.[0].toUpperCase();
   const bookings=controller.store.list(owner,'bookings');
   const byReference=code&&bookings.find(b=>String(b.reference||'').toUpperCase()===code);
@@ -132,6 +139,30 @@ async function readAdvice(response, publish) {
 }
 
 async function runAdvice({job,controller,store,config,fetchWorkflow,publish,contexts,plan}) {
+  if(plan.commercialReply){
+    const dialog=controller.dialog(job.owner,job.conversation_id),state={...commercialState(dialog),...(plan.commercialContext||{})};
+    const action=plan.commercialAction||{};
+    if(action.type==='close'){state.active=false;state.intent='closed';state.pending_question=null;}
+    if(action.type==='keep_open'){state.active=true;state.intent='browsing';state.pending_question='package_choice';}
+    if(action.type==='select'){
+      state.active=true;state.intent='interested';state.pending_question='availability';state.selected=action.offer;
+      if(action.offer?.departure_id)dialog.selected_departure=action.offer.departure_id;
+      if(action.offer?.destination)dialog.slots={...(dialog.slots||{}),destination:action.offer.destination};
+      dialog.awaiting=null;
+    }
+    if(action.type==='reject'){
+      state.active=true;state.intent='browsing';state.pending_question='package_choice';
+      const departureId=action.offer?.departure_id;
+      state.rejected_departure_ids=[...new Set([...(state.rejected_departure_ids||[]),...(departureId?[departureId]:[])])];
+      if(state.selected?.departure_id===departureId){state.selected=null;dialog.selected_departure=null;}
+    }
+    if(action.type==='clarify_rejection'||action.type==='clarify_choice'){
+      state.active=true;state.intent='browsing';state.pending_question='package_choice';
+    }
+    state.updated_at=new Date().toISOString();dialog.commercial=state;controller.saveDialog(job.owner,job.conversation_id,dialog);
+    const id='reply-'+createHash('sha256').update(job.id).digest('hex').slice(0,40);
+    return controller.saveAdvice(job,{id,role:'assistant',at:new Date().toISOString(),text:plan.commercialReply},false);
+  }
   if (plan.changeRequest) {
     const request=plan.changeRequest;
     const label=request.action==='cancel'?'cancelación':request.action==='reschedule'?'reprogramación':'modificación';

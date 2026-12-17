@@ -89,9 +89,9 @@ const {createRuntime}=require('./apps-script-mock.cjs');const {Store}=require('.
    console.log('PASS An interrupted partial stream is replaced by one coherent saved answer without asking the traveler to resend');
   await page.locator('[data-section="national"]').click();
   async function say(text,expected){await page.locator('#chatInput').fill(text);await page.locator('#chatForm').evaluate(f=>f.requestSubmit());try{await page.waitForFunction(t=>document.querySelector('#messages').textContent.includes(t),expected,{timeout:15000});}catch(e){console.error('EXPECTED',expected,'UI',await page.locator('#messages').textContent(),'JOBS',gateway.store.db.prepare('SELECT id,status,error FROM jobs').all(),'SYNC',await page.evaluate(()=>TT.sync.getStatus()));throw e;}await page.waitForFunction(()=>document.querySelector('#typingIndicator').hidden);}
-  await say('Quiero viajar a Cartagena','Cuántos adultos');await say('Somos dos adultos y sin menores','nombre');await say('Me llamo Ana Ejemplo, mi correo es ana-gateway@example.com','Autorizas');await say('Sí autorizo','Total final de ejemplo');
+  await say('Quiero viajar a Cartagena','Cuántos adultos');await say('Somos dos adultos y sin menores','nombre');await say('Me llamo Ana Ejemplo, mi correo es ana-gateway@example.com','Autorizas');await say('Sí autorizo','Total de demostración');
   assert.equal(runtime.records('customers').length,0);await say('Me interesa','aceptes su resumen');assert.equal(runtime.records('bookings').filter(b=>b.status==='confirmed').length,0);
-  await say('Acepto las condiciones y confirmo la reserva','se realizó con éxito');assert.equal(runtime.records('bookings').filter(b=>b.status==='confirmed').length,1);
+  await say('Acepto las condiciones y confirmo la reserva','quedó registrada y confirmada');assert.equal(runtime.records('bookings').filter(b=>b.status==='confirmed').length,1);
   await admin.waitForFunction(()=>TT.read().bookings?.some(b=>b.status==='confirmed'));await page.waitForFunction(()=>document.querySelector('.booking-success-card')||document.querySelector('[role="status"]')?.textContent.includes('reserva'));
   await admin.locator('#notificationsButton').click();
   await admin.locator('[data-request-notice]:not([data-request-notice=""])').waitFor();

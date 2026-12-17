@@ -81,11 +81,19 @@ El catálogo comercial utiliza las cinco filas P001–P005 de TT_VIAJES. La prim
 
 Conserva los ID de los cinco paquetes al reemplazar su contenido comercial y crea las fechas adicionales en TT_SALIDAS vinculadas con trip_id. La hora de regreso se muestra cuando está informada. Valida los puntos de encuentro, horarios, condiciones y tarifas antes de activar las salidas comerciales reales.
 
-El chat consulta el destino solicitado con availability.search y obtiene los hechos comerciales de la salida registrada. Las consultas explícitas de cupos o precio vuelven a Sheets. El controlador conserva el paquete y grupo elegidos entre mensajes breves y envía al modelo solo el contexto necesario para interpretar mensajes.
+El gateway precarga las salidas publicadas al iniciar y conserva la última copia en SQLite. Actualiza el catálogo en segundo plano cada 30 segundos tras cada consulta terminada. El chat filtra el destino localmente y consulta al modelo solo cuando necesita interpretar el mensaje. Si la verificación del cupo supera 90 segundos, el chat indica que está pendiente de actualización. La copia del catálogo caduca tras cinco minutos.
+
+El cálculo de una cotización y la confirmación siguen leyendo el inventario de Sheets. Una reserva confirmada actualiza inmediatamente el saldo local con la versión y los cupos devueltos por el backend. Un resultado anterior de la actualización automática no puede sobrescribir ese saldo.
 
 La cotización calcula el precio con las tarifas de la salida. El titular da su correo y su autorización de uso de datos. Se piden los nombres de los pasajeros y se muestra el resumen y las condiciones. Los paquetes del catálogo descuentan cupos al confirmar la aceptación. Apps Script verifica el cupo bajo bloqueo, registra los pasajeros y el movimiento de inventario en el mismo diario transaccional y guarda la clave de idempotencia. Una salida agotada pasa a full (completa). Al cancelar en el backend, el movimiento de liberación devuelve cupos una sola vez. Las solicitudes de cambio del chat se derivan al equipo.
 
 El identificador del comprobante se basa en la referencia de la reserva. El gateway encola el correo y registra la notificación administrativa tras confirmar la escritura. La interfaz activa la animación al recibir el evento confirmado. Los contadores de reservas, bloqueos y cupos en la hoja son campos de operación del backend.
+
+## Asistente administrativo
+
+En **Asistente IA** del panel, el jefe puede consultar registros y revisar propuestas de actualización. La solicitud usa el modelo de n8n mediante un ticket privado de un solo uso. El gateway aplica el cambio solo al pulsar **Aplicar cambio**, usa la versión leída del registro y guarda con una clave de idempotencia. Las operaciones conservan las validaciones de Apps Script. El VPS guarda la credencial administrativa en `TT_ADMIN_HMAC_KEY`.
+
+Para un restablecimiento autorizado desde el VPS, ejecuta `node integration/admin-setup.cjs --temporary` con la contraseña temporal por entrada estándar. El jefe recibe un enlace privado válido durante 24 horas. Al iniciar con ese enlace se abre el cambio de contraseña. El acceso anterior y sus sesiones se revocan, y los datos de la agencia siguen disponibles.
 
 ## Entorno de producción
 

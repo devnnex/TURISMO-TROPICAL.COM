@@ -9,6 +9,7 @@ const validEmail = value => value.length <= 180 && /^[^\s@,;<>]+@[^\s@,;<>]+\.[^
 const derive = (password,salt) => scrypt(password,salt,64,{N:32768,r:8,p:3,maxmem:64*1024*1024});
 const resetKey = 'admin:reset';
 const setupKey = 'admin:setup-token';
+const accessKey = 'admin:temporary-access';
 function reject(code,message,status=400) {throw Object.assign(Error(message),{code,status,retryable:false});}
 
 function createAccount({store,config,backendCall}) {
@@ -18,6 +19,42 @@ function createAccount({store,config,backendCall}) {
   const setupRequired=()=>store.get('admin:setup-required')===true;
   const username=()=>store.get('admin:username') || config().adminUser || 'admin';
   const clearSessions=()=>db.exec("DELETE FROM subscriptions WHERE owner IN (SELECT id FROM sessions WHERE role='admin'); DELETE FROM sessions WHERE role='admin';");
+  async function replaceWithTemporaryAccess(password) {
+    const to=address();
+    if(!validEmail(to))reject('INVALID_EMAIL','Vincula primero el correo de recuperación del jefe.');
+    const token=crypto.randomBytes(32).toString('base64url'),salt=crypto.randomBytes(24).toString('hex');
+    const digest=(await derive(password,salt)).toString('hex');
+    db.exec('BEGIN IMMEDIATE');
+    try {
+      store.set('admin:username','admin');
+      store.set('admin:email',to);
+      store.set('admin:setup-required',false);
+      store.set('admin:password',{salt,digest,temporary:true});
+      store.set(accessKey,{digest:hash(token),expires:Date.now()+24*3600000});
+      store.set(resetKey,null);
+      store.set(setupKey,null);
+      clearSessions();
+      db.exec('COMMIT');
+      return token;
+    } catch(error){db.exec('ROLLBACK');throw error;}
+  }
+  const temporary=()=>store.get('admin:password')?.temporary===true;
+  function validAccess(token) {
+    const pending=store.get(accessKey);
+    return typeof token==='string'&&/^[-_\w]{43}$/.test(token)&&pending?.expires>Date.now()&&
+      crypto.timingSafeEqual(Buffer.from(pending.digest),Buffer.from(hash(token)));
+  }
+  function consumeAccess(token) {
+    const next=crypto.randomBytes(32).toString('base64url'),now=Date.now();
+    db.exec('BEGIN IMMEDIATE');
+    try{
+      if(!temporary()||!validAccess(token))reject('LINK_INVALID','Abre el enlace privado de acceso vigente.',403);
+      store.set(resetKey,{digest:hash(next),created:now,expires:now+15*60000});
+      store.set(accessKey,null);
+      db.exec('COMMIT');
+      return next;
+    }catch(error){db.exec('ROLLBACK');throw error;}
+  }
   function beginSetup() {
     const to=address();
     if(!validEmail(to))reject('INVALID_EMAIL','Vincula primero el correo de recuperación del jefe.');
@@ -113,6 +150,7 @@ function createAccount({store,config,backendCall}) {
       try {
         validate();
         store.set('admin:password',{salt,digest});
+        store.set(accessKey,null);
         if(setup){
           store.set('admin:email',nextEmail);
           store.set('admin:username',nextEmail);
@@ -146,6 +184,7 @@ function createAccount({store,config,backendCall}) {
   }
   return {
     address,username,setupRequired,beginSetup,issueSetupToken,verify,register,forgot,queue,flush,
+    replaceWithTemporaryAccess,temporary,validAccess,consumeAccess,
     setup:payload=>savePassword(payload,true),
     reset:payload=>savePassword(payload,false)
   };

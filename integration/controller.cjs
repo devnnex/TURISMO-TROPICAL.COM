@@ -1,6 +1,8 @@
 'use strict';
 const crypto=require('node:crypto');const fs=require('node:fs');const path=require('node:path');
+const {setTimeout:delay}=require('node:timers/promises');
 const {createCommand,postCommand}=require('./backend-client.cjs');
+const {createCatalogCache,matchesDestination}=require('./catalog-cache.cjs');
 const {parseDecision,emptySlots,validateAcceptance,bookingReceipt,approvedKnowledge}=require('../agent/policy.cjs');
 const {proposeDiscovery,mentionsPartySize,extractDiscovery}=require('./travel-discovery.cjs');
 const {ConversationBuffer}=require('./conversation-buffer.cjs');
@@ -26,7 +28,9 @@ function catalogFact(offer, detail) {
  const {trip,departure,policy={}}=offer;
  switch(detail){
   case 'price': {const fare=adultRate(offer);return fare ? 'Desde '+money(fare.amount_minor,departure.currency)+' por persona.' : 'La tarifa individual está pendiente de publicar.';}
-  case 'availability': return offer.available ? `${offer.available} cupos disponibles al consultar.` : 'La salida está completa.';
+  case 'availability':
+   if(!offer.inventory_recent)return 'Los cupos están pendientes de actualización. Puedo revisar el grupo al cotizar.';
+   return offer.available ? `${offer.available} cupos disponibles en la última actualización.` : 'La salida está completa según la última actualización.';
   case 'activities': {
    let activities=[];
    try{activities=JSON.parse(trip.itinerary_json||'[]').map(item=>item.activity).filter(Boolean);}catch{}
@@ -45,21 +49,22 @@ function passengerNames(text) {
 }
 class GatewayError extends Error{constructor(code,message,retryable=false,status=400){super(message);Object.assign(this,{code,retryable,status});}}
 class Controller{
- constructor({store,config,onEvent=()=>{},backendCall,queueReceipt=()=>{}}){this.queueReceipt=queueReceipt;this.store=store;this.config=config;this.onEvent=onEvent;this.backendCall=backendCall;this.catalogCache=new Map();this.catalogPending=new Map();this.bufferLegacy=new Map();this.buffer=new ConversationBuffer({store,api:(...args)=>this.api(...args),canonicalSession:owner=>this.canonicalSession(owner)});}
+ constructor({store,config,onEvent=()=>{},backendCall,queueReceipt=()=>{}}){this.queueReceipt=queueReceipt;this.store=store;this.config=config;this.onEvent=onEvent;this.backendCall=backendCall;this.catalog=createCatalogCache({store,api:(...args)=>this.api(...args)});this.bufferLegacy=new Map();this.buffer=new ConversationBuffer({store,api:(...args)=>this.api(...args),canonicalSession:owner=>this.canonicalSession(owner)});}
  async api(action,payload,operationId,role='workflow'){
   const cfg=this.config(),key=role==='admin'?cfg.adminKey:cfg.hmacKey;
   if(!key&&!this.backendCall)throw new GatewayError('BACKEND_KEY_MISSING',role==='admin'?'Falta la clave privada de administración del backend.':'La conexión con la agencia necesita completar su clave privada.',false,503);
-  const prior=this.store.get('api-result:'+operationId);if(prior)return prior;
+  const persist=!['records.list','availability.search'].includes(action);
+  const prior=persist&&this.store.get('api-result:'+operationId);if(prior)return prior;
   const immutableKey='cmd:'+operationId;
-  let command=this.store.get(immutableKey);
-  if(!command){command=createCommand(action,payload,operationId,role);if (action !== 'records.list') this.store.set(immutableKey,command);}
+  let command=persist&&this.store.get(immutableKey);
+  if(!command){command=createCommand(action,payload,operationId,role);if(persist)this.store.set(immutableKey,command);}
   if(command.action!==action)throw new GatewayError('LOCAL_IDEMPOTENCY_CONFLICT','El proceso cambió mientras se guardaba. Requiere revisión.',false,409);
   // A retry repeats the original immutable operation, including timestamps and versions.
   const originalPayload=JSON.parse(command.payload_json);
   let result;
   try{result=this.backendCall?await this.backendCall(action,originalPayload,operationId,role):await postCommand(cfg.appsScriptUrl,command,key,{timeoutMs:35000});}catch{throw new GatewayError('BACKEND_UNREACHABLE','La agencia está tardando en confirmar el guardado. Conservamos tu solicitud para reintentar.',true,503);}
   if(!result.ok)throw new GatewayError(result.error?.code||'BACKEND_ERROR',result.error?.message||'No se completó el registro.',result.error?.retryable===true,result.error?.http_status||400);
-  if(action!=='records.list')this.store.set('api-result:'+operationId,result);return result;
+  if(persist)this.store.set('api-result:'+operationId,result);return result;
  }
  async refreshPayments() {
   if (!this.store.db.prepare("SELECT 1 FROM records WHERE collection='bookings' LIMIT 1").get()) return;
@@ -199,19 +204,6 @@ class Controller{
   const v=response.data.changes.find(c=>c.entity==='conversations'&&c.id===id)?.version||old.serverVersion||1;
   return [this.record(owner,'conversations',{...old,messages:[...map.values()],updatedAt:now()},v,requestId)];
  }
- async catalog(search,{fresh=false}={}){
-  const key=JSON.stringify(search), cached=this.catalogCache.get(key);
-  if(!fresh&&cached?.until>Date.now())return cached.value;
-  if(!fresh&&this.catalogPending.has(key))return this.catalogPending.get(key);
-  const pending=this.api('availability.search',search,'catalog-'+crypto.randomUUID()).then(response=>{
-   if(this.catalogCache.size>=100)this.catalogCache.delete(this.catalogCache.keys().next().value);
-   this.catalogCache.set(key,{until:Date.now()+120000,value:response.data.results});
-   return response.data.results;
-  });
-  if(fresh)return pending;
-  this.catalogPending.set(key,pending);
-  try{return await pending;}finally{this.catalogPending.delete(key);}
- }
  extract(text,profile,dialog,context=null){
   const numbers={uno:1,una:1,dos:2,tres:3,cuatro:4,cinco:5,seis:6,siete:7,ocho:8,nueve:9,diez:10};const s=fold(text).replace(/\b(uno|una|dos|tres|cuatro|cinco|seis|siete|ocho|nueve|diez)\b/g,w=>numbers[w]),slots={...dialog.slots},contact={...profile};
   const current=context||{question:{field:dialog.awaiting}},answer=contextualAnswer(text,current);
@@ -349,10 +341,17 @@ class Controller{
   const catalogRequest=catalogTurn(last.text,local.section,dialog,replyContext);
   const exploring=!catalogRequest&&!this.config().streamChat&&local.section==='inspiration'&&!dialog.selected_departure&&!/cartagena|san andres|santa marta|punta cana|cotiz|cupos|precios|reserva|apartar|planes publicados|opciones publicadas|segund|tercer|cuart|quint|me gusta|me interesa|otro paquete|otra opcion/.test(text)&&!['reserve','advance'].includes(commercialAction?.type);
   const destination=catalogRequest?.destination || (catalogRequest?.type==='list' ? '' : dialog.slots.destination || '');
-  if(!greeting&&!exploring&&!['bookings','flights'].includes(local.section)&&!dialog.booking_id&&!dialog.offer){
-   const search={travelers:1,limit:20,...(['national','international'].includes(local.section)?{section:local.section}:{}),
+  let catalogUnavailable=false;
+  if((!greeting||catalogRequest?.greeting)&&!exploring&&!['bookings','flights'].includes(local.section)&&!dialog.booking_id&&!dialog.offer){
+   const search={...(['national','international'].includes(local.section)?{section:local.section}:{}),
     ...(destination?{destination}:{}),...(catalogRequest?.type==='details'?{include_full:true}:{})};
-   offers=await this.catalog(search,{fresh:['list','details','destination'].includes(catalogRequest?.type)});
+   let published=this.catalog.list(search);
+   if(published===null){
+    await Promise.race([this.catalog.refresh().catch(()=>{}),delay(650,undefined,{ref:false})]);
+    published=this.catalog.list(search);
+   }
+   catalogUnavailable=published===null;
+   offers=published||[];
   }
   const minimumSlots={...emptySlots(),...Object.fromEntries(Object.entries(dialog.slots).filter(([k])=>Object.prototype.hasOwnProperty.call(emptySlots(),k))),name:null,email:null,phone:null};
   const approved=this.store.db.prepare('SELECT data FROM knowledge LIMIT 100').all().map(r=>JSON.parse(r.data));
@@ -370,7 +369,7 @@ class Controller{
   const learnedConfirmation = key && this.store.db.prepare('SELECT 1 FROM booking_intent_examples WHERE id=? AND learned_at>?').get(key,Date.now()-90*86400000);
   const needsInterpretation=!learnedConfirmation&&!greeting&&!dialog.booking_id&&!answer&&!['reserve','advance'].includes(commercialAction?.type)&&(!this.store.get('captured:'+job.id)?.has_data||missingParty)&&!!(dialog.awaiting||dialog.offer||dialog.contact_review||dialog.interpretation_review)&&meaning.kind==='unclear';
   const requires_model=needsInterpretation||(!greeting&&!dialog.booking_id&&!dialog.awaiting&&!dialog.offer&&!directCatalogRequest&&!['reserve','advance'].includes(commercialAction?.type));
-  const prepared={ok:true,section:local.section,requires_model:answer||catalogRequest||dialog.awaiting==='consent'&&profile.consent_at?false:requires_model,body:makeBody(this.config().model),fallback_body:makeBody(this.config().fallbackModel),context,reply_context:replyContext,last_message:last,profile,dialog,offers,discovery,exploring,catalog_request:catalogRequest,learned_confirmation:learnedConfirmation?key:null};
+  const prepared={ok:true,section:local.section,requires_model:answer||catalogRequest||catalogUnavailable||dialog.awaiting==='consent'&&profile.consent_at?false:requires_model,body:makeBody(this.config().model),fallback_body:makeBody(this.config().fallbackModel),context,reply_context:replyContext,last_message:last,profile,dialog,offers,discovery,exploring,catalog_request:catalogRequest,catalog_unavailable:catalogUnavailable,learned_confirmation:learnedConfirmation?key:null};
   this.store.set('prepared:'+job.id,prepared);return {ok:true,context_version:2,section:prepared.section,exploration:exploring,requires_model:prepared.requires_model,body:prepared.body,fallback_body:prepared.fallback_body};
  }
  async ensureProspect(job,profile){
@@ -440,7 +439,7 @@ class Controller{
   if(section==='bookings'){
     const own=this.store.list(job.owner,'bookings');return conclude(own.length?own.map(b=>`Reserva ${b.reference}: ${b.destination}, estado ${b.status==='confirmed'?'confirmada internamente':b.status}.`).join('\n'):'Todavía no veo una reserva registrada en esta sesión. Si tienes una referencia de otro canal, un asesor debe verificar tu identidad antes de consultarla.');
   }
-  if(/^(hola|buenas|buenos dias|buenas tardes|buenas noches|hola tropi)[!. ]*$/.test(text))return conclude('¡Hola! Soy Tropi, de Turismo Tropical. Me alegra acompañarte. ¿Qué destino tienes en mente y desde qué ciudad te gustaría viajar?');
+  if(!prepared.catalog_request?.greeting&&/^(hola|buenas|buenos dias|buenas tardes|buenas noches|hola tropi)[!. ]*$/.test(text))return conclude('¡Hola! ¿Continuamos con el viaje que estábamos preparando?');
   if(prepared.exploring&&!dialog.offer){
     const editorial=(prepared.context.approved_knowledge||[]).find(k=>k.section===section&&fold(k.question)===text);if(editorial)return conclude(editorial.answer,{conversation_mode:'reviewed_knowledge'});
     this.saveDialog(job.owner,job.conversation_id,dialog);
@@ -499,17 +498,18 @@ class Controller{
     const result=await this.api('bookings.confirm',{booking_id:b.id,expected_version:Number(offer.booking_version??b.version),acceptance:decision.acceptance,
      ...(offer.passenger_names?{passenger_names:offer.passenger_names}:{})},this.op(job.id,'confirm'));
     const receipt=bookingReceipt(result,{backend_authenticated:true,section,conversation_id:job.conversation_id,booking_id:b.id,request_id:this.op(job.id,'confirm')});if(!receipt.ok)throw new GatewayError('INVALID_BOOKING_RECEIPT','No recibimos una confirmación verificable. Tu reserva necesita revisión.',true,503);
+    this.catalog.updateInventory(b.departure_id,result.data.inventory);
     const version=result.data.changes.find(c=>c.entity==='bookings'&&c.id===b.id).version;
     const booking={...b,id:b.id,reference:result.data.reference,status:'confirmed',version,customer_id:result.data.customer_id,section,conversation_id:job.conversation_id};
     dialog.booking_id=b.id;dialog.booking_reference=booking.reference;dialog.offer=null;dialog.awaiting=null;dialog.pending_booking_id=null;dialog.commercial.active=false;dialog.commercial.intent='completed';dialog.commercial.pending_question=null;dialog.commercial.booking_status='confirmed';dialog.commercial.payment_status=booking.payment_status||'unpaid';this.saveDialog(job.owner,job.conversation_id,dialog);
     this.record(job.owner,'bookings',booking,version,job.id);let receiptQueued=null;if(profile.email){try{receiptQueued=this.queueReceipt(booking);}catch{receiptQueued={queued:false,status:'queue_error'};}}dialog.commercial.receipt_status=receiptQueued?.queued?'queued':profile.email?'queue_error':'no_email';this.saveDialog(job.owner,job.conversation_id,dialog);this.record(job.owner,'customers',{id:booking.customer_id,name:profile.name,email:profile.email,phone:profile.phone,city:profile.city||''},result.data.changes.find(c=>c.entity==='customers'&&c.id===booking.customer_id)?.version||1,job.id);
     if(b.request_id){const request=this.store.record(job.owner,'requests',b.request_id);if(request)this.record(job.owner,'requests',{...request,status:'Confirmada',bookingId:b.id,reference:booking.reference},result.data.changes.find(c=>c.entity==='requests'&&c.id===b.request_id)?.version||request.serverVersion+1,job.id);}
-    this.catalogCache.clear();
     const paymentStatus=booking.payment_status==='paid'?'pagado':'pendiente de validación';
     const receiptStatus=!profile.email?'No tengo un correo asociado, así que no se envió el comprobante.':receiptQueued?.queued?'El comprobante quedó en la cola de envío al correo que compartiste.':'No pude poner el comprobante en la cola de envío; el equipo debe revisarlo desde el panel.';
     return conclude(`La reserva interna ${booking.reference} quedó registrada y confirmada en el sistema.\n\n${booking.destination}\nSalida: ${booking.departure_date} desde ${booking.origin}.\nTotal: ${money(booking.total_minor,booking.currency)} para ${booking.travelers} viajero(s).\nEstado del pago: ${paymentStatus}. ${receiptStatus}\n\nEl sistema registró la notificación para el equipo de Turismo Tropical. El pago y la emisión con proveedores se gestionan por separado.${dialog.demo||prepared.offers.find(o=>o.departure.id===booking.departure_id)?.demo?' Este plan pertenece al inventario de demostración.':''}\n\n¿Hay algo más en lo que pueda ayudarte con tu viaje?`,{booking,interpretation_example:offer.interpretation_example});
   }
   if(section==='flights')return conclude('Puedo ayudarte a solicitar un vuelo. Las tarifas publicadas aqu\u00ed corresponden a paquetes; un asesor revisar\u00e1 origen, destino, fechas y pasajeros antes de ofrecer un tiquete independiente.',{handoff:true});
+  if(prepared.catalog_unavailable)return conclude('El catálogo se está actualizando. Puedo ir anotando tus fechas y cuántas personas viajan.');
   const knowledge=approvedKnowledge(this.store.db.prepare('SELECT data FROM knowledge LIMIT 100').all().map(r=>JSON.parse(r.data))).find(k=>k.section===section&&fold(k.question)===text);if(knowledge)return conclude(knowledge.answer);
   let available=prepared.offers||[];
   if(section==='national')available=available.filter(o=>o.trip.section==='national');if(section==='international')available=available.filter(o=>o.trip.section==='international');
@@ -543,7 +543,7 @@ class Controller{
    dialog.selected_departure=null;dialog.commercial.selected=null;dialog.commercial.intent='browsing';slots.destination=null;
   }
   const desired=slots.destination?fold(slots.destination):'';
-  let matching=available.filter(o=>!desired||fold(o.trip.name).includes(desired));
+  let matching=available.filter(o=>matchesDestination(o,desired));
   if(/\b(?:otra opcion|otro paquete|otra alternativa|muestrame otra|ver otros planes|ver otras opciones)\b/.test(text)&&dialog.commercial.rejected_departure_ids?.length){const rejected=new Set(dialog.commercial.rejected_departure_ids);matching=matching.filter(o=>!rejected.has(o.departure.id));}
   const choosing=replyContext.question?.field==='package_choice'||['select','reserve'].includes(commercialAction?.type);
   const parsedOfferIndex=choosing?selectedOfferIndex(last.text,commercialState(dialog,replyContext).offers||[]):-1;
@@ -582,14 +582,18 @@ class Controller{
    }
   }
   if(!dialog.selected_departure){
-    if(!matching.length){this.saveDialog(job.owner,job.conversation_id,dialog);return conclude('No encuentro una salida publicada que coincida con ese destino en esta sección. ¿Te muestro otras opciones o prefieres que lo revise un asesor?');}
+    if(!matching.length){
+     this.saveDialog(job.owner,job.conversation_id,dialog);
+     return conclude(catalogRequest?.greeting?'¡Hola! Espero que te encuentres muy bien. Por ahora no hay salidas publicadas en esta sección. En «Viajes nacionales» puedes consultar nuestros paquetes.':'No encuentro una salida publicada que coincida con ese destino en esta sección. ¿Te muestro otras opciones o prefieres que lo revise un asesor?');
+    }
     const presented=matching.slice(0,5);
     dialog.offers=presented.map(o=>o.departure.id);
     dialog.commercial={...dialog.commercial,active:true,intent:'browsing',pending_question:'package_choice',selected:null,section,
      offers:presented.map(offerSnapshot),
      rejected_departure_ids:dialog.commercial.rejected_departure_ids||[]};
     this.saveDialog(job.owner,job.conversation_id,dialog);
-    const intro=catalogRequest?.type==='choice'?'No pude identificar una sola salida con esa referencia. Estas son las opciones publicadas:':'Estas son las salidas publicadas:';
+    const intro=catalogRequest?.greeting?'¡Hola! Espero que te encuentres muy bien. Estos son los paquetes '+(presented.every(o=>o.trip.section==='national')?'nacionales ':'')+'disponibles:':
+     catalogRequest?.type==='choice'?'No pude identificar una sola salida con esa referencia. Estas son las opciones publicadas:':'Estas son las salidas publicadas:';
     const entries=presented.map((offer,i)=>{
      const label=section==='inspiration'?' ('+String.fromCharCode(65+i)+')':'';
      const rate=adultRate(offer);
@@ -622,11 +626,9 @@ class Controller{
   if(slots.child_ages.some(a=>a<2||a>11)){this.saveDialog(job.owner,job.conversation_id,dialog);return conclude('La tarifa infantil publicada cubre de 2 a 11 años. Para esas edades necesitamos que un asesor revise la tarifa apropiada antes de reservar.');}
   const count=slots.adults+slots.child_ages.length;
   const needsPassengers=selected.trip.passenger_names_required===true;
-  const partyKey=selected.departure.id+':'+count;
-  if(needsPassengers&&dialog.checked_party!==partyKey){
-   selected=(await this.api('availability.get',{departure_id:selected.departure.id},this.op(job.id,'party-capacity'))).data;
-   if(selected.available<count){this.saveDialog(job.owner,job.conversation_id,dialog);return conclude(`Hay ${selected.available} cupos al consultar para un grupo de ${count}. ¿Quieres revisar otra salida?`);}
-   dialog.checked_party=partyKey;
+  if(selected.inventory_recent&&selected.available<count){
+   this.saveDialog(job.owner,job.conversation_id,dialog);
+   return conclude(`La última actualización muestra ${selected.available} cupos para tu grupo de ${count}. ¿Quieres revisar otra salida?`);
   }
   if(!profile.name){dialog.awaiting='name';dialog.commercial.pending_question='name';this.saveDialog(job.owner,job.conversation_id,dialog);return conclude(departureInfo+'¿A nombre de quién preparamos la solicitud?');}
   if(!profile.email&&(needsPassengers||!profile.phone)){dialog.awaiting='contact';dialog.commercial.pending_question='contact';this.saveDialog(job.owner,job.conversation_id,dialog);return conclude(needsPassengers?'¿A qué correo debemos enviar el comprobante de la reserva?':'Compárteme un correo o un teléfono con indicativo internacional para asociar la solicitud.');}
@@ -685,7 +687,7 @@ class Controller{
       dialog.offer=null;dialog.pending_booking_id=null;dialog.awaiting=null;
       this.saveDialog(job.owner,job.conversation_id,dialog);
      }
-     this.catalogCache.clear();
+     this.catalog.updateInventory(dialog.selected_departure);
      decision={message:'La disponibilidad o la vigencia cambió. Puedo volver a consultar esta salida o mostrarte otra. ¿Qué prefieres?',review_code:e.code};
     }else decision={message:'El equipo puede revisar este paso antes de confirmar. Tu conversación sigue guardada.',review_code:e.code};
    }

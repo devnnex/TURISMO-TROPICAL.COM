@@ -18,9 +18,13 @@ async function run() {
   const trip = runtime.records('trips').find(record => record.id === 'P001');
   const departure = runtime.records('departures').find(record => record.trip_id === trip.id);
   const unexpectedInference = [];
+  let catalogReads=0;
   const gateway = createGateway({
     root,
-    backendCall: (action, payload, id, role) => runtime.post(action, payload, {id, role}),
+    backendCall: (action, payload, id, role) => {
+      if(action==='availability.search')catalogReads++;
+      return runtime.post(action, payload, {id, role});
+    },
     fetchWorkflow: async (url, options) => {
       const job = gateway.store.ticket(JSON.parse(options.body).ticket);
       if (url.endsWith('/turismo-tropical-stream-v1')) {
@@ -97,7 +101,8 @@ async function run() {
 
   try {
     const fresh = await traveler('fresh');
-    const all = await fresh.say('¿Qué paquetes tienen disponibles?');
+    const all = await fresh.say('Hola');
+    assert.match(all,/Espero que te encuentres muy bien/i);
     for(const name of ['Cartagena','Santa Marta','San Andrés','Eje Cafetero','Medellín'])assert(all.includes(name),all);
     assert.doesNotMatch(all,/Punta Cana/);
     assert.match(await fresh.say('No, gracias'),/continuar|otro paquete/i);
@@ -111,6 +116,7 @@ async function run() {
     assert.match(await fresh.say('¿Cuánto cuesta Cartagena?'),/950[.,]000/);
     assert.match(await fresh.say('¿Qué hotel tiene Cartagena?'),/Hotel Caribe Demo/);
     assert.match(await fresh.say('¿Cuántos cupos quedan en Cartagena?'),/40 cupos/);
+    assert.equal(catalogReads,1,'Repeated price, hotel, date and capacity questions use the same preloaded catalog');
 
     const selection = await fresh.say('A');
     assert.match(selection, /Cuántos adultos/i);
@@ -144,6 +150,7 @@ async function run() {
     assert.equal(runtime.records('travelers').filter(record=>record.booking_id===bookings[0].id).length,3);
     const nextVisitor=await traveler('after-reservation');
     assert.match(await nextVisitor.say('¿Cuántos cupos quedan en Cartagena?'),/37 cupos/);
+    assert.equal(catalogReads,1,'Committed inventory reaches the next traveler without a Sheets search');
 
     const byDuration = await traveler('duration');
     await byDuration.say('Hola tienes paquetes para Cartagena?');

@@ -240,6 +240,9 @@ try {
   const confirmed = success('bookings.confirm', confirmationPayload, { id: 'confirm-stable-0001' });
   assert.equal(confirmed.status, 'confirmed');
   assert.equal(confirmed.external_supplier_booking_created, false);
+  assert.equal(confirmed.inventory.departure_id,'S001');
+  assert.equal(confirmed.inventory.available,availableBefore-2);
+  assert.equal(confirmed.inventory.version,get('departures','S001').version);
   assert.equal(rt.records('customers').length, 1);
   assert.equal(get('prospects', 'lead-one').status, 'won');
   assert.equal(get('departures', 'S001').seats_held, 0);

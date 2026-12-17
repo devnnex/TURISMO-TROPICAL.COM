@@ -2,6 +2,7 @@
 const fs=require('node:fs');const path=require('node:path');const crypto=require('node:crypto');
 const {Store}=require('./store.cjs');const {runAgentJob}=require('./job-runner.cjs');const {Controller,GatewayError,hash}=require('./controller.cjs');const {createPushService}=require('./push-service.cjs');
 const {createAccount}=require('./account.cjs');
+const {createAdminAssistant}=require('./admin-assistant.cjs');
 const {planAdvice,runAdvice,recoveryAdvice}=require('./advice.cjs');
 const sections=['inspiration','national','international','getaways','flights','bookings'];
 const parseEnv=file=>{try{return Object.fromEntries(fs.readFileSync(file,'utf8').split(/\r?\n/).filter(s=>/^\s*[A-Z][A-Z0-9_]*\s*=/.test(s)).map(s=>{const i=s.indexOf('=');return[s.slice(0,i).trim(),s.slice(i+1).trim().replace(/^(['"])(.*)\1$/,'$2')];}));}catch{return {};}};
@@ -26,6 +27,15 @@ function createGateway({root,store:providedStore,backendCall,fetchWorkflow=fetch
  const mailTimer=setInterval(()=>account.flush().catch(()=>{}),1500);
  mailTimer.unref();
  const controller=new Controller({store,config,onEvent:publish,backendCall,queueReceipt:account.queue});
+ if(backendCall||config().hmacKey)controller.catalog.start();
+ const adminContexts=new Map();
+ const adminAssistant=createAdminAssistant({store,api:(...args)=>controller.api(...args),config,fetchWorkflow,contexts:adminContexts,
+  onChange(plan,data){
+   if(plan.action==='catalog.upsert'||plan.action==='settings.patch')controller.catalog.invalidate();
+   if(plan.action==='bookings.cancel')controller.catalog.invalidate();
+   const local=plan.entity==='bookings'&&store.recordAny('bookings',plan.record_id);
+   if(local&&data.status&&data.version)controller.record(local.owner,'bookings',{...local.record,status:data.status},data.version,'admin-assistant');
+  }});
  function cookie(id){const sig=crypto.createHmac('sha256',config().sessionSecret).update(id).digest('base64url');return id+'.'+sig;}
  const fromPages=req=>!!process.env.TT_PAGES_ORIGIN&&req.headers.origin===process.env.TT_PAGES_ORIGIN;
  function cookieName(req){
@@ -230,7 +240,11 @@ function createGateway({root,store:providedStore,backendCall,fetchWorkflow=fetch
     res.end(file.bytes);return;
    }
    if(url.pathname.startsWith('/internal/')){
-    if(req.method!=='POST')throw new GatewayError('METHOD_NOT_ALLOWED','Usa POST.',false,405);const p=await body(req);const job=store.ticket(p.ticket);if(!job||Date.now()-Date.parse(job.body.createdAt)>15*60000)throw new GatewayError('UNAUTHORIZED','Ticket no válido o vencido.',false,401);
+    if(req.method!=='POST')throw new GatewayError('METHOD_NOT_ALLOWED','Usa POST.',false,405);const p=await body(req);
+    if(url.pathname==='/internal/agent/advice'&&adminContexts.has(p.ticket)){
+     const context=adminContexts.get(p.ticket);adminContexts.delete(p.ticket);return json(res,200,context);
+    }
+    const job=store.ticket(p.ticket);if(!job||Date.now()-Date.parse(job.body.createdAt)>15*60000)throw new GatewayError('UNAUTHORIZED','Ticket no válido o vencido.',false,401);
     if(url.pathname==='/internal/agent/advice'){
      const context=contexts.get(job.id);
      if(!context||job.status!=='running')throw new GatewayError('UNAUTHORIZED','Turno no disponible.',false,401);
@@ -242,7 +256,7 @@ function createGateway({root,store:providedStore,backendCall,fetchWorkflow=fetch
     throw new GatewayError('NOT_FOUND','Ruta no disponible.',false,404);
    }
    if(fromPages(req)){
-    if(!['/api/session','/api/session/check','/api/gateway','/api/voice','/api/events','/api/admin/login','/api/admin/logout','/api/admin/knowledge','/api/admin/forgot','/api/admin/reset','/api/admin/setup','/api/admin/recovery-email'].includes(url.pathname))throw new GatewayError('FORBIDDEN','Ruta privada.',false,403);
+    if(!['/api/session','/api/session/check','/api/gateway','/api/voice','/api/events','/api/admin/login','/api/admin/logout','/api/admin/knowledge','/api/admin/forgot','/api/admin/reset','/api/admin/setup','/api/admin/recovery-email','/api/admin/assistant'].includes(url.pathname))throw new GatewayError('FORBIDDEN','Ruta privada.',false,403);
     res.setHeader('Vary','Origin');
     res.setHeader('Access-Control-Allow-Origin',process.env.TT_PAGES_ORIGIN);
     res.setHeader('Access-Control-Allow-Credentials','true');
@@ -269,15 +283,26 @@ function createGateway({root,store:providedStore,backendCall,fetchWorkflow=fetch
     return json(res,200,{ok:true,data:await account.register(await body(req))});
    }
    if(url.pathname==='/api/admin/login'&&req.method==='POST'){
-    limit(req,'login',8);
     const p=await body(req);
     const identifier=typeof p.username==='string'?p.username.trim().toLowerCase():'';
     const matches=identifier&&[account.username(),account.address()].some(value=>constant(identifier,value.toLowerCase()));
-    if(account.setupRequired()||!matches||!await account.verify(p.password))throw new GatewayError('LOGIN_FAILED','Correo, usuario o contraseña incorrectos.',false,401);
+    const temporary=account.temporary();
+    const privateAccess=temporary&&account.validAccess(p.access);
+    limit(req,privateAccess?'login-private':'login',8);
+    if(account.setupRequired()||!matches||(temporary&&!privateAccess)||!await account.verify(p.password)||temporary!==account.temporary())
+      throw new GatewayError('LOGIN_FAILED','Comprueba tus datos o abre el enlace privado de acceso temporal.',false,401);
+    if(temporary)return json(res,200,{ok:true,data:{resetToken:account.consumeAccess(p.access)}});
     const old=session(req);if(old){store.db.prepare('DELETE FROM subscriptions WHERE owner=?').run(old.id);store.deleteSession(old.id);}const s=store.createSession('admin');setCookie(res,s,req);return json(res,200,{ok:true,data:{appSession:fromPages(req)&&p.appSession===true?appToken(s,req):undefined,role:'admin',session_scope:hash(s.id).slice(0,16),vapidPublicKey:push.publicKey,recoveryEmail:s.role==='admin'?account.address():undefined,...await snapshot(s)}});
    }
    if(url.pathname==='/api/admin/logout'&&req.method==='POST'){const s=session(req);if(s){store.db.prepare('DELETE FROM subscriptions WHERE owner=?').run(s.id);store.deleteSession(s.id);}setCookie(res,null,req);return json(res,200,{ok:true,data:{logged_out:true}});}
    const s=session(req);if(!s)throw new GatewayError('SESSION_REQUIRED','La sesión expiró. Vuelve a abrir el sitio.',false,401);
+   if(url.pathname==='/api/admin/assistant'&&req.method==='POST'){
+    if(s.role!=='admin')throw new GatewayError('FORBIDDEN','Solo para administración.',false,403);
+    limit(req,'owner-assistant',18);
+    const p=await body(req);
+    const data=p.proposal_id?await adminAssistant.apply(s.id,p.proposal_id):await adminAssistant.ask(s.id,p.message);
+    return json(res,200,{ok:true,data});
+   }
    if(url.pathname==='/api/session/check'&&req.method==='GET')return json(res,200,{ok:true,data:{active:true}});
    if(url.pathname==='/api/voice' && req.method==='POST'){
     limit(req,'voice',6);
@@ -320,6 +345,6 @@ function createGateway({root,store:providedStore,backendCall,fetchWorkflow=fetch
   }catch(error){json(res,error.status||error.statusCode||500,{ok:false,error:{code:error.code||'INTERNAL_ERROR',message:error.code?error.message:'No fue posible completar la operación. Tus cambios siguen pendientes.',retryable:error.retryable??true}});}return true;
  }
  const whatsappTimer=setInterval(()=>{routeWhatsAppInbox().catch(()=>{});materializeWhatsAppReplies().catch(()=>{});sendWhatsAppReplies().catch(()=>{});},1500);whatsappTimer.unref();
- return {handle,store,controller,config,push,close(){stopped=true;clearTimeout(workerTimer);clearInterval(pushTimer);clearInterval(whatsappTimer);clearInterval(mailTimer);for(const s of streams)s.res.end();if(!providedStore)store.close();}};
+ return {handle,store,controller,config,push,close(){stopped=true;controller.catalog.close();clearTimeout(workerTimer);clearInterval(pushTimer);clearInterval(whatsappTimer);clearInterval(mailTimer);for(const s of streams)s.res.end();if(!providedStore)store.close();}};
 }
 module.exports={createGateway,parseEnv,reportedModel};

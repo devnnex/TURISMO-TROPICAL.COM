@@ -19,12 +19,23 @@ const {createRuntime}=require('./apps-script-mock.cjs');const {Store}=require('.
  assert.equal(reportedModel('gpt-4o-mini-2024-07-18',models),'gpt-4o-mini-2024-07-18');
  assert.equal(reportedModel('gpt-4o-mini-unexpected',models),null);
  const root=fs.mkdtempSync(path.join(os.tmpdir(),'tt-http-')),runtime=createRuntime();runtime.state.clock=Date.now();runtime.call('instalarTurismoTropical');runtime.context.MailApp={getRemainingDailyQuota:()=>80,sendEmail:m=>deliveries.push(m)};
- fs.writeFileSync(path.join(root,'.env'),'TT_SESSION_SECRET=test-session-secret-for-isolated-tests-only\nTT_ADMIN_USER=owner\nTT_ADMIN_PASSWORD=test-owner-password\n');
+ fs.writeFileSync(path.join(root,'.env'),'TT_SESSION_SECRET=test-session-secret-for-isolated-tests-only\nTT_ADMIN_USER=owner\nTT_ADMIN_PASSWORD=test-owner-password\nTT_ADMIN_HMAC_KEY=isolated-mock-only\n');
   const queueStore=new Store(path.join(root,'.runtime/fair-queue.sqlite'));
   queueStore.addJob('busy-a','owner-a','conv-a',{section:'inspiration'});queueStore.runJob('busy-a');
   queueStore.addJob('next-a','owner-a','conv-a',{section:'inspiration'});queueStore.addJob('first-b','owner-b','conv-b',{section:'inspiration'});queueStore.addJob('first-c','owner-c','conv-c',{section:'inspiration'});
   const fairBatch=queueStore.pendingJobs(2,['owner-a']);assert.deepEqual(fairBatch.map(job=>job.owner),['owner-b','owner-c']);assert.equal(queueStore.runJob(fairBatch[0].id),true);assert.equal(queueStore.runJob(fairBatch[0].id),false);queueStore.close();
   let truncateAdvice=false;let gateway;gateway=createGateway({root,backendCall:(a,p,id,role)=>{runtime.state.clock=Date.now();return runtime.post(a,p,{id,role});},fetchWorkflow:async(url,options)=>{const job=gateway.store.ticket(JSON.parse(options.body).ticket);if(url.endsWith('turismo-tropical-stream-v1')){
+     if(!job){
+      const response=await fetch(base+'/internal/agent/advice',{method:'POST',body:options.body});
+      assert(response.ok);
+      const {input}=await response.json();
+      const {message}=JSON.parse(input);
+      const proposal=message.startsWith('Cambia')
+       ? {type:'change',action:'catalog.upsert',entity:'fares',id:'S001-ADULTO',fields:{amount_minor:96000000}}
+       : {type:'read',entity:'departures',id:'S001'};
+      assert.equal((await fetch(base+'/internal/agent/advice',{method:'POST',body:options.body})).status,401);
+      return new Response([{type:'begin'},{type:'item',content:JSON.stringify(proposal)},{type:'end'}].map(x=>JSON.stringify(x)).join('\n'));
+     }
      if(truncateAdvice){truncateAdvice=false;const response=await fetch(base+'/internal/agent/advice',{method:'POST',body:options.body});assert(response.ok);const {input}=await response.json();assert.equal(JSON.parse(input).message,'Quiero planear un viaje de naturaleza desde Bucaramanga en diciembre, somos dos.');const interrupted=new ReadableStream({start(ctrl){ctrl.enqueue(Buffer.from(JSON.stringify({type:'begin'})+'\n'));ctrl.enqueue(Buffer.from(JSON.stringify({type:'item',content:'Un momento, estoy'})+'\n'));ctrl.close();}});return new Response(interrupted);}
     const response=await fetch(base+'/internal/agent/advice',{method:'POST',body:options.body});
     assert(response.ok);
@@ -45,6 +56,21 @@ const {createRuntime}=require('./apps-script-mock.cjs');const {Store}=require('.
   const client=await browser.newContext({reducedMotion:'reduce'}),owners=await browser.newContext();const page=await client.newPage(),admin=await owners.newPage();const errors=[];page.on('pageerror',e=>errors.push(e.message));admin.on('pageerror',e=>errors.push(e.message));
   await page.goto(base);await page.waitForFunction(()=>window.TT_REMOTE?.enabled);await admin.goto(base+'/admin.html');await admin.waitForFunction(()=>window.TT_REMOTE?.enabled);assert(await admin.locator('#demoLogin').isHidden());
   await admin.locator('[name="username"]').fill('owner');await admin.locator('#pinInput').fill('test-owner-password');await admin.locator('#loginForm').evaluate(f=>f.requestSubmit());await admin.locator('#adminShell').waitFor({state:'visible'});
+  const assistantURL=base+'/api/admin/assistant?panel=1';
+  const ask={method:'POST',data:{message:'Busca la salida S001'}};
+  assert.equal((await client.request.fetch(assistantURL,ask)).status(),401);
+  const lookup=await owners.request.fetch(assistantURL,ask);
+  assert.equal((await lookup.json()).data.records[0].id,'S001');
+  const propose=await owners.request.post(assistantURL,{data:{message:'Cambia S001-ADULTO a 960.000 pesos'}});
+  const {proposal}=(await propose.json()).data;
+  assert.equal(runtime.records('fares').find(row=>row.id==='S001-ADULTO').amount_minor,95000000);
+  const apply=()=>owners.request.post(assistantURL,{data:{proposal_id:proposal.id}});
+  assert.equal((await (await apply()).json()).data.committed,true);
+  assert.equal((await (await apply()).json()).data.committed,true);
+  const updated=runtime.records('fares').find(row=>row.id==='S001-ADULTO');
+  assert.equal(updated.amount_minor,96000000);
+  assert.equal(updated.version,2);
+  console.log('PASS Owner-only assistant reads Sheets and saves a reviewed proposal exactly once');
   const pagesOrigin='https://devnnex.github.io',priorPagesOrigin=process.env.TT_PAGES_ORIGIN;
   process.env.TT_PAGES_ORIGIN=pagesOrigin;
   const pwa=await browser.newContext();
@@ -203,6 +229,32 @@ const {createRuntime}=require('./apps-script-mock.cjs');const {Store}=require('.
   assert.equal(deliveries.length,2);
   assert.equal(gateway.store.list('', 'bookings',true).length,1);
   console.log('PASS Private one-use activation creates the chief directly with email and password and preserves the reservation');
+  const temporary=await account.replaceWithTemporaryAccess('1234');
+  assert.equal((await owners.request.get(base+'/api/session/check?panel=1')).status(),401);
+  assert.equal((await client.request.post(base+'/api/admin/login?panel=1',{data:{username:'admin',password:'1234'}})).status(),401);
+  const temporaryPage=await owners.newPage();
+  await temporaryPage.goto(base+'/admin.html#access='+temporary);
+  await temporaryPage.waitForFunction(()=>window.TT_REMOTE?.enabled);
+  assert.equal(await temporaryPage.locator('#loginForm [name=username]').inputValue(),'admin');
+  assert.equal(new URL(temporaryPage.url()).hash,'');
+  await temporaryPage.locator('#pinInput').fill('1234');
+  const pinResponse=temporaryPage.waitForResponse(response=>response.url().includes('/api/admin/login'));
+  await temporaryPage.getByRole('button',{name:/Entrar a la agencia/}).click();
+  const pinResult=await pinResponse;
+  assert.equal(pinResult.status(),200,(await pinResult.json()).error?.code);
+  await temporaryPage.getByRole('heading',{name:'Nueva contraseña'}).waitFor();
+  assert(await temporaryPage.locator('#adminShell').isHidden());
+  assert.equal(account.validAccess(temporary),false);
+  assert([401,429].includes((await client.request.post(base+'/api/admin/login?panel=1',{data:{username:'admin',password:'1234',access:temporary}})).status()));
+  const newPassword='owner-test-password-recovered';
+  await temporaryPage.locator('.account-recovery [name=password]').fill(newPassword);
+  await temporaryPage.locator('.account-recovery [name=confirm]').fill(newPassword);
+  await temporaryPage.getByRole('button',{name:'Guardar contraseña'}).click();
+  await temporaryPage.getByRole('status').filter({hasText:'La contraseña se cambió correctamente'}).waitFor();
+  assert.equal(await account.verify('1234'),false);
+  assert.equal(await account.verify(newPassword),true);
+  assert.equal(gateway.store.list('', 'bookings',true).length,1);
+  console.log('PASS Temporary PIN requires a private link, rotates once and never grants an admin session before reset');
   await client.close();await owners.close();
  }finally{await browser.close();gateway.close();await new Promise(r=>server.close(r));fs.rmSync(root,{recursive:true,force:true});}
 })().catch(e=>{console.error(e);process.exitCode=1;});

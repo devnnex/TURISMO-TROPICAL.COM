@@ -2,6 +2,13 @@
   'use strict';
   const login = document.querySelector('#loginForm');
   if (!login) return;
+  const accessKey='tt:admin-temporary-access';
+  const access=new URLSearchParams(location.hash.slice(1)).get('access');
+  if(access&&/^[-_\w]{43}$/.test(access)){
+    sessionStorage.setItem(accessKey,access);
+    history.replaceState(null,'',location.pathname+location.search);
+    login.elements.username.value='admin';
+  }
   const linkKey={reset:'tt:admin-reset-token',setup:'tt:admin-setup-token'};
   let link=readLink()||['setup','reset'].map(mode=>({mode,token:sessionStorage.getItem(linkKey[mode])})).find(entry=>entry.token);
   function readLink() {

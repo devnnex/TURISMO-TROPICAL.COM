@@ -134,7 +134,7 @@ function checkContent(text) {
 }
 
 // n8n emits newline-delimited JSON. Decode across arbitrary UTF-8 and network boundaries.
-async function readAdvice(response, publish) {
+async function readAdvice(response, publish, validate=checkContent) {
   if (!response.ok || !response.body) throw Error('ADVICE_HTTP');
   const decoder = new TextDecoder('utf-8',{fatal:true});
   let buffer = '', text = '', started = false, ended = false, last = 0;
@@ -146,7 +146,7 @@ async function readAdvice(response, publish) {
     if (frame.type === 'end' && started) { ended=true; return; }
     if (!started || frame.type !== 'item' || typeof frame.content !== 'string') throw Error('ADVICE_FRAME');
     text += frame.content;
-    checkContent(text);
+    validate(text);
     if (text.trim() && Date.now()-last >= 36) {
       last=Date.now();
       publish(text.trimStart());

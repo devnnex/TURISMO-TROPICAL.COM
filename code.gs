@@ -1667,6 +1667,12 @@ function ttReadAction_(ctx, p) {
           ttFail_('INVALID_FILTER', 'Filtro no permitido.', 400, false);
       });
       const q = ttString_(p.query, 'query', 0, 100, false).toLowerCase();
+      if (q && entity === 'bookings' && /^tt-[a-f0-9]{10}$/.test(q) && !cursor && !Object.keys(filters).length) {
+        const matches = r.find('bookings', 'reference', q.toUpperCase()).filter(function (row) {
+          return p.include_archived || !row.deleted;
+        });
+        return {records:matches.slice(0,limit).map(ttPublicRecord_),next_cursor:0,has_more:false,scan_limit:TT_BACKEND_.scanPage};
+      }
       const batch = r.page(entity, cursor, TT_BACKEND_.scanPage),
         records = [];
       let scanned = 0;
@@ -2514,19 +2520,19 @@ function ttSearchAvailability_(ctx, p) {
   if (from && to && to < from) ttFail_('VALIDATION_ERROR', 'Rango de fechas no válido.', 400, false);
   const departures = [];
   const trips = new Map(ctx.repo.page('trips', 0, 100).map(function (trip) { return [trip.id, trip]; }));
-  const destinations = destination ? new Map(ctx.repo.page('destinations', 0, 100).map(function (item) {
+  const destinations = new Map(ctx.repo.page('destinations', 0, 100).map(function (item) {
     return [item.id, item];
-  })) : null;
+  }));
   TT_COMMERCIAL_DEMOS_.forEach(function (item) {
     const trip = trips.get(item[0]) || ctx.repo.get('trips', item[0]);
-    if (!trip || trip.deleted || !trip.active || (section && trip.section !== section) ||
-      (destination && fold(trip.name).indexOf(destination) < 0 &&
-        fold((destinations.get(trip.destination_id) || ctx.repo.get('destinations', trip.destination_id) || {}).name).indexOf(destination) < 0))
-      return;
+    if (!trip || trip.deleted || !trip.active || (section && trip.section !== section)) return;
+    const place = destinations.get(trip.destination_id) || ctx.repo.get('destinations', trip.destination_id);
+    const name = place ? place.name : '';
+    if (destination && !fold(trip.name).includes(destination) && !fold(name).includes(destination)) return;
     ctx.repo.find('departures', 'trip_id', trip.id).forEach(function (departure) {
       if (!departure.deleted && (!from || departure.departure_date >= from) &&
         (!to || departure.departure_date <= to) && (!origin || fold(departure.origin).indexOf(origin) >= 0))
-        departures.push({departure: departure, trip: trip});
+        departures.push({departure: departure, trip: trip, destination_name: name});
     });
   });
   departures.sort(function (a, b) {
@@ -2540,6 +2546,7 @@ function ttSearchAvailability_(ctx, p) {
     try {
       const match = batch[i], availability = ttAvailability_(ctx.repo, match.departure.id, match.departure, match.trip);
       if (availability.available >= travelers || (p.include_full === true && availability.on_sale)) {
+        availability.destination_name = match.destination_name;
         results.push(availability);
       }
     } catch (e) {
@@ -2811,7 +2818,7 @@ function ttInventoryMove_(ctx, booking, kind, heldDelta, reservedDelta, reason) 
   const status = ['available', 'full'].indexOf(d.status) >= 0
     ? (reserved === Number(d.capacity) ? 'full' : 'available')
     : d.status;
-  ctx.tx.save('departures', d.id, { seats_held: held, seats_reserved: reserved, status: status }, undefined, {
+  const updated = ctx.tx.save('departures', d.id, { seats_held: held, seats_reserved: reserved, status: status }, undefined, {
     internal: true,
   });
   ctx.tx.save(
@@ -2828,6 +2835,7 @@ function ttInventoryMove_(ctx, booking, kind, heldDelta, reservedDelta, reason) 
     },
     undefined,
   );
+  return {departure_id:d.id, version:updated.version, status:status, available:Number(d.capacity)-held-reserved, checked_at:ctx.now};
 }
 function ttExpireHolds_(ctx, departureId) {
   const holds = ctx.tx.find('bookings', 'departure_id', departureId).filter(function (b) {
@@ -3059,7 +3067,7 @@ function ttConfirmBooking_(ctx, p) {
   }
   if (!customer) ttFail_('CUSTOMER_DETAILS_REQUIRED', 'No se pudo resolver el titular.', 400, false);
   fields.customer_id = customer.id;
-  ttInventoryMove_(
+  const inventory = ttInventoryMove_(
     ctx,
     b,
     'confirm',
@@ -3130,6 +3138,7 @@ function ttConfirmBooking_(ctx, p) {
     total_minor: row.total_minor,
     currency: row.currency,
     confirmed_with: 'traveler_acceptance_and_inventory',
+    inventory: inventory,
     external_supplier_booking_created: false,
   };
 }
@@ -3409,6 +3418,7 @@ function ttRecordPayment_(ctx, p) {
     'paid_at',
     'notes',
     'allow_overpayment',
+    'expected_version',
   ]);
   const bookingId = ttId_(p.booking_id, 'booking_id', true),
     b = ctx.tx.require('bookings', bookingId),
@@ -3417,6 +3427,8 @@ function ttRecordPayment_(ctx, p) {
     currency = ttEnum_(p.currency, TT_BACKEND_.currencies, 'currency', true),
     method = ttEnum_(p.method, TT_ENUMS_['payments.method'], 'method', true),
     reference = ttString_(p.external_reference, 'external_reference', 1, 180, true);
+  if (p.expected_version !== undefined && Number(b.version) !== p.expected_version)
+    ttFail_('VERSION_CONFLICT', 'La reserva cambió. Revisa su estado antes de registrar el pago.', 409, false);
   if (!amount) ttFail_('VALIDATION_ERROR', 'El importe debe ser mayor que cero.', 400, false);
   if (currency !== b.currency)
     ttFail_('CURRENCY_MISMATCH', 'El pago debe usar la moneda de la reserva.', 409, false);

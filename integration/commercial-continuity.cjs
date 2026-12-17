@@ -65,6 +65,8 @@ function catalogDetail(text) {
 function catalogTurn(message, section, dialog, context) {
   if (['flights','bookings'].includes(section) || dialog.offer || dialog.booking_id || dialog.contact_review || dialog.interpretation_review) return null;
   const text=fold(message), previous=fold(context?.last_assistant?.text);
+  if (!dialog.awaiting && !dialog.selected_departure && isGreeting(text))
+    return {type:'list',greeting:true};
   if (dialog.awaiting==='passengers' && !/[¿?]/.test(text)) return {type:'passengers'};
   const destination=catalogDestination(message);
   const detail=catalogDetail(text);
@@ -109,14 +111,18 @@ function catalogTurn(message, section, dialog, context) {
   return null;
 }
 
+function isGreeting(text){
+  return /^(?:hola(?: tropi)?|buenas|buenos dias|buenas tardes|buenas noches)(?:[,! .]+(?:buenos dias|buenas tardes|buenas noches|como estas))?[?!. ]*$/.test(text);
+}
+
 function offerSnapshot(offer) {
   const policy = offer.policy || {};
   return {departure_id:offer.departure.id,trip_id:offer.trip.id,destination:offer.trip.name,
     origin:offer.departure.origin,date:offer.departure.departure_date,return_date:offer.departure.return_date,
-    days:offer.trip.days,nights:offer.trip.nights,available:offer.available,
+    days:offer.trip.days,nights:offer.trip.nights,available:offer.inventory_recent?offer.available:null,
     price_minor:offer.fares?.find(f=>f.category==='adult')?.amount_minor || 0,price_kind:'per_person_from',currency:offer.departure.currency,demo:offer.demo,
     policy:Object.fromEntries(['policy_version','includes','excludes','payment_terms','changes','withdrawal_and_refunds','disclaimer'].filter(key=>typeof policy[key]==='string').map(key=>[key,policy[key].slice(0,1000)])),
-    consulted_at:new Date().toISOString()};
+    consulted_at:offer.inventoryAt?new Date(offer.inventoryAt).toISOString():offer.as_of};
 }
 
 function commercialState(dialog = {}, context = null) {

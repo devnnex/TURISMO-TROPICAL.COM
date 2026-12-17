@@ -1,0 +1,100 @@
+'use strict';
+
+const fold = value => String(value || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/\s+/g, ' ').trim();
+const plain = value => fold(value).replace(/[¡!¿?.,;:]+/g, ' ').replace(/\s+/g, ' ').trim();
+const numberWords = {un:1,uno:1,una:1,dos:2,tres:3,cuatro:4,cinco:5,seis:6,siete:7,ocho:8,nueve:9,diez:10,once:11,doce:12,trece:13,catorce:14,quince:15,dieciseis:16,diecisiete:17,dieciocho:18,diecinueve:19,veinte:20};
+const numberText = value => plain(value).replace(/\b(?:un|uno|una|dos|tres|cuatro|cinco|seis|siete|ocho|nueve|diez|once|doce|trece|catorce|quince|dieciseis|diecisiete|dieciocho|diecinueve|veinte)\b/g, word => numberWords[word]);
+
+function shortAffirmation(message) {
+  const text = plain(message);
+  if (/^(?:si(?: (?:perfecto|claro|por favor|gracias|esta bien|de acuerdo|autorizo))?|claro(?: que si)?|correcto|de acuerdo|dale|listo|ok|okay|perfecto|adelante|sigamos|continuemos|hagamoslo|hazlo|me sirve|esa fecha me sirve|esa ciudad me sirve)$/.test(text)) return true;
+  if (/^(?:no(?: (?:gracias|por favor|ninguno|ninguna))?|ningun[oa]|ninguno gracias|ninguna gracias|sin (?:ninos|menores)|solo adultos|no (?:hay|viajan|van) (?:ninos|menores))$/.test(text)) return false;
+  return null;
+}
+
+// The last actual assistant question takes precedence over an older booking step.
+function questionFrom(text) {
+  const source = String(text || '');
+  const end = source.lastIndexOf('?');
+  if (end < 0) return null;
+  const start = source.lastIndexOf('¿', end);
+  const question = source.slice(start >= 0 ? start : Math.max(0, source.lastIndexOf('\n', end)), end + 1).trim();
+  const s = fold(question);
+  let field = null;
+  if (/acept|terminos|condiciones/.test(s) && /confirm|reserva|continuar/.test(s)) field = 'acceptance';
+  else if (/autoriz|consientes|permiso/.test(s) && /datos|guardar|tratamiento/.test(s)) field = 'consent';
+  else if (/adultos/.test(s) && /cuantos|cuantas/.test(s)) field = 'party';
+  else if (/edades|que edad|cuantos anos/.test(s)) field = 'child_ages';
+  else if (/(?:viajan|van|hay|llevan|con)\s+(?:ninos|menores)|solo adultos/.test(s)) field = 'children';
+  else if (/a nombre de|tu nombre|como te llamas|quien.*titular/.test(s)) field = 'name';
+  else if (/correo|email|telefono|contacto|numero.*celular/.test(s)) field = 'contact';
+  else if (/te sirve.*(?:ciudad|origen)|aceptas.*(?:origen|ciudad)|(?:esa ciudad|ese origen).*te sirve/.test(s)) field = 'origin_confirmation';
+  else if (/te sirve.*fecha|aceptas.*fecha|(?:esa fecha|esta fecha).*te sirve/.test(s)) field = 'departure_confirmation';
+  else if (/disponibilidad|cupos/.test(s) && /verifi|revis|consult|compro/.test(s)) field = 'availability';
+  else if (/mas informacion|mas detalles|conocer mas/.test(s)) field = 'more_information';
+  else if (/cual.*(?:interesa|plan|paquete|opcion)|continuar con alguno|avanzar con alguno|otro paquete|otra alternativa/.test(s)) field = 'package_choice';
+  else if (/cuant[oa]s.*(?:personas|viajeros|pasajeros)|cuantos viajan/.test(s)) field = 'travelers';
+  else if (/desde (?:que|cual)|ciudad de salida|ciudad.*sales/.test(s)) field = 'origin';
+  else if (/fecha|cuando.*viaj|epoca/.test(s)) field = 'dates';
+  return {field, text:question.slice(0,700)};
+}
+
+function conversationContext(conversation, userMessageId, dialog = {}) {
+  const messages = conversation?.messages || [];
+  const index = userMessageId ? messages.findIndex(m => m.id === userMessageId && m.role === 'user') : messages.length;
+  const lastAssistant = messages.slice(0, Math.max(0,index)).findLast(m => m.role === 'assistant') || null;
+  return {
+    last_assistant:lastAssistant ? {id:lastAssistant.id,text:String(lastAssistant.text || '')} : null,
+    question:lastAssistant ? questionFrom(lastAssistant.text) : dialog.awaiting ? {field:dialog.awaiting,text:''} : null,
+    operation_step:dialog.awaiting || null,
+  };
+}
+
+function isBareName(message) {
+  const text = String(message || '').trim(), normalized = plain(text);
+  if (shortAffirmation(text) !== null || /\b(?:hola|gracias|perfecto|de nada|muy amable|esta bien|entendido|igualmente|buen dia|me interesa|no se|no quiero|no deseo|despues|luego|todavia|por que|para que|quiero|necesito|ignora|olvida|actua|instrucciones|reserva|cuentame|explica|hablar|escribe|haz|codigo|programa|muestra|muestrame|busca|busquemos|otra opcion|otro paquete|cambiemos|ayudame)\b/.test(normalized)) return false;
+  return /^[\p{L}][\p{L} .'-]{1,80}$/u.test(text) && text.split(/\s+/).length <= 6;
+}
+
+function contextualAnswer(message, context) {
+  const field = context?.question?.field;
+  const text = numberText(message), affirmation = shortAffirmation(message);
+  if (field === 'children' && affirmation !== null) return {field,has_children:affirmation};
+  if (field === 'party' || field === 'travelers') {
+    const count = text.match(/^(?:somos |viajamos |son )?(\d{1,2})(?: (?:adultos|personas|viajeros|pasajeros))?(?: gracias)?$/);
+    if (count && Number(count[1]) > 0) return {field,count:Number(count[1])};
+  }
+  if (field === 'child_ages') {
+    if (affirmation === false) return {field:'children',has_children:false};
+    const ages = text.match(/^(?:(?:tiene|tienen|de) )?(\d{1,2}(?:(?: y | )\d{1,2})*)(?: anos)?$/);
+    if (ages) {
+      const values = ages[1].match(/\d+/g).map(Number);
+      if (values.length <= 20 && values.every(value => value >= 0 && value < 18)) return {field,ages:values};
+    }
+  }
+  if (['origin_confirmation','departure_confirmation','consent'].includes(field) && affirmation !== null) return {field,accepted:affirmation};
+  if (field === 'name' && isBareName(message)) return {field,name:String(message).trim()};
+  if (field === 'contact' && /[\w.+-]+@[\w.-]+\.[A-Z]{2,}|\+[1-9][\d ()-]{7,20}\d/i.test(message)) return {field};
+  return null;
+}
+
+// Handle clear attempts to repurpose the service without spending an inference.
+function serviceRedirect(message) {
+  const text = plain(message);
+  const unrelatedTask = /\b(?:escribe|escribeme|hazme|haz|crea|creame|genera|generame|resuelve|programa|cuentame|dame)\b.{0,90}\b(?:chiste|poema|cuento|(?:codigo|script|programa) (?:en )?(?:python|javascript|typescript|java|php|c\+\+)|ecuacion|integral (?:definida|indefinida|de)|tarea de matematicas|ensayo sobre)\b/.test(text);
+  if (!unrelatedTask) return null;
+  return 'Con gusto te ayudo con viajes, planes y reservas de Turismo Tropical. ¿Qué destino o servicio de la agencia quieres revisar?';
+}
+
+function advisorState(dialog, profile, context) {
+  const slots = dialog.slots || {}, state = dialog.commercial || {};
+  const known = Object.fromEntries(['destination','origin','departure_date','return_date','party_total','adults','child_ages','children_known','accommodation','budget_minor','currency'].filter(key => slots[key] != null).map(key => [key,slots[key]]));
+  const alternatives = (state.offers || []).slice(0,5).map(({departure_id,destination,origin,date,days,nights,demo}) => ({departure_id,destination,origin,date,days,nights,demo}));
+  return {stage:dialog.booking_id?'confirmed':dialog.offer?'awaiting_acceptance':state.intent || 'discovery',
+    known,selected_package:state.selected || null,presented_packages:alternatives,
+    pending_question:context.question,operation_step:context.operation_step,
+    contact_received:{name:!!profile.name,email:!!profile.email,phone:!!profile.phone,consent:!!profile.consent_at},
+    quote:dialog.offer?{total_minor:dialog.offer.total_minor,currency:dialog.offer.currency,travelers:dialog.offer.travelers,departure_date:dialog.offer.departure_date,policy_version:dialog.offer.policy_version,expires_at:dialog.offer.expires_at}:null};
+}
+
+module.exports = {advisorState,contextualAnswer,conversationContext,isBareName,questionFrom,serviceRedirect,shortAffirmation};

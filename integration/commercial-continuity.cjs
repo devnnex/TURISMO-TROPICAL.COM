@@ -1,4 +1,5 @@
 'use strict';
+const {shortAffirmation} = require('./conversation-context.cjs');
 
 const fold = value => String(value || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/\s+/g, ' ').trim();
 const ordinal = new Map([
@@ -9,12 +10,23 @@ const ordinal = new Map([
   ['quinto', 5], ['quinta', 5], ['cinco', 5],
 ]);
 
-function commercialState(dialog = {}) {
+function offerSnapshot(offer) {
+  const policy = offer.policy || {};
+  return {departure_id:offer.departure.id,trip_id:offer.trip.id,destination:offer.trip.name,
+    origin:offer.departure.origin,date:offer.departure.departure_date,return_date:offer.departure.return_date,
+    days:offer.trip.days,nights:offer.trip.nights,available:offer.available,
+    price_minor:offer.fares?.find(f=>f.category==='adult')?.amount_minor || 0,price_kind:'per_person_from',currency:offer.departure.currency,demo:offer.demo,
+    policy:Object.fromEntries(['policy_version','includes','excludes','payment_terms','changes','withdrawal_and_refunds','disclaimer'].filter(key=>typeof policy[key]==='string').map(key=>[key,policy[key].slice(0,1000)])),
+    consulted_at:new Date().toISOString()};
+}
+
+function commercialState(dialog = {}, context = null) {
   const stored = dialog.commercial || {};
   const legacyOffers = Array.isArray(dialog.offers) ? dialog.offers.map(departure_id => ({departure_id})) : [];
   const offers = Array.isArray(stored.offers) && stored.offers.length ? stored.offers : legacyOffers;
   const closed = ['closed', 'completed'].includes(stored.intent);
-  return {...stored, offers, active: !closed && (!!stored.active || legacyOffers.length > 0)};
+  return {...stored, offers, active: !closed && (!!stored.active || legacyOffers.length > 0),
+    ...(context?.last_assistant?{pending_question:context.question?.field || null,operation_step:context.operation_step,last_assistant_id:context.last_assistant.id}:{})};
 }
 
 function selectedOfferIndex(message, offers = []) {
@@ -45,23 +57,30 @@ function classifyCommercialReply(message, state = {}) {
   if (!state.active && !offers.length && !selected && !state.pending_question) return null;
   if (explicitExit(text)) return {type: 'close'};
 
-  const index = selectedOfferIndex(text, offers);
+  const choiceQuestion = ['package_choice','availability','more_information'].includes(state.pending_question);
+  const explicitChoice = /\b(?:elijo|escojo|prefiero|me quedo con|me interesa|me gusta|quiero (?:el|la)|reserv\w*|aparta\w*)\b/.test(text);
+  const bareIndex = choiceQuestion && /^\d{1,2}$/.test(text) ? Number(text)-1 : -1;
+  const index = bareIndex>=0&&bareIndex<offers.length?bareIndex:(choiceQuestion||explicitChoice?selectedOfferIndex(text, offers):-1);
   const rejecting = /^(?:no\s+)?(?:ese|esa|ese plan|esa opcion)\s+(?:no|no me gusta|no me interesa|no quiero)(?:\s+gracias)?$/.test(text) ||
-    /^(?:no me gusta|no me interesa|no quiero)\s+(?:ese|esa|ese plan|esa opcion)(?:\s+gracias)?$/.test(text);
+    /^(?:no me gusta|no me interesa|no quiero)\s+(?:ese|esa|ese plan|esa opcion|el (?:primer\w*|segund\w*|tercer\w*|cuart\w*|quint\w*))(?:\s+gracias)?$/.test(text);
   if (rejecting) {
     const target = index >= 0 ? offers[index] : selected || (offers.length === 1 ? offers[0] : null);
     return target ? {type: 'reject', offer: target} : {type: 'clarify_rejection'};
   }
 
-  const reserving = /\b(?:reservar|reserva|apartar|separar|cotizar|cotizame|quiero comprar)\b/.test(text);
-  if (index >= 0) return {type: reserving ? 'reserve' : 'select', offer: offers[index], index};
+  const reserving = /\b(?:reservar|reserva(?:me|lo)?|apartar|aparta(?:me|lo)?|separar|separa(?:me|lo)?|agendame|registrame|cotiza(?:r|me|lo)?|quiero comprar)\b/.test(text) &&
+    !/^(?:como|puedo|se puede|que necesito|que debo|en caso de)\b/.test(text);
+  if (index >= 0 && !/\b(?:no quiero|no deseo|no me gusta|no me interesa|no el|no la|excepto)\b/.test(text)) return {type: reserving ? 'reserve' : 'select', offer: offers[index], index};
   if (selected && /\b(?:ese|esa|ese plan|esa opcion)\b/.test(text) && reserving) return {type: 'reserve', offer: selected};
+  if (selected && reserving && !/\b(?:no quiero|no deseo|no me interesa|cancel|reprogram|modific)/.test(text)) return {type:'reserve',offer:selected};
+  if (selected && choiceQuestion && /^(?:si )?(?:ese|esa)(?: plan| opcion)?(?: es el que| es la que)? me (?:gusta|interesa)$/.test(text)) return {type:'select',offer:selected};
 
-  const affirmative = /^(?:si|si perfecto|perfecto|de acuerdo|dale|claro|asi es|continuemos|sigamos|si por favor|quiero continuar|me interesa|adelante)$/.test(text);
+  const affirmative = shortAffirmation(text)===true || /^(?:quiero continuar|me interesa|asi es)$/.test(text);
   if (state.pending_question === 'availability' && affirmative) return {type: 'advance', offer: selected};
-  if (state.pending_question === 'package_choice' && affirmative) return {type: 'clarify_choice'};
+  if (state.pending_question === 'package_choice' && affirmative) return offers.length===1?{type:'select',offer:offers[0]}:{type: 'clarify_choice'};
 
   const softDecline = new Set([
+    'de nada', 'muy amable', 'igualmente', 'entendido', 'vale',
     'gracias', 'muchas gracias', 'no gracias', 'no esta bien', 'no esta bien gracias', 'no gracias esta bien',
     'esta bien', 'esta bien gracias', 'perfecto', 'perfecto gracias', 'no necesito mas informacion',
     'no necesito mas informacion gracias', 'no quiero mas informacion', 'no quiero mas informacion gracias',
@@ -69,7 +88,10 @@ function classifyCommercialReply(message, state = {}) {
     'no es necesario nada mas', 'no es necesario nada mas gracias', 'con eso esta bien', 'con eso esta bien gracias',
     'con eso basta', 'con eso basta gracias', 'eso es todo', 'eso es todo gracias',
   ]).has(text);
-  if (softDecline) return state.pending_question&&state.pending_question!=='package_choice'?{type:'keep_current',pending_question:state.pending_question}:{type:'keep_open'};
+  if (softDecline) {
+    const pending = state.pending_question==='more_information' || !state.pending_question ? state.operation_step || (selected?'availability':null) : state.pending_question;
+    return pending&&pending!=='package_choice'?{type:'keep_current',pending_question:pending}:{type:'keep_open'};
+  }
   if (offers.length > 1 && /\b(?:ese|esa)\b/.test(text) && /\b(?:me gusta|me interesa|no me gusta|no me interesa)\b/.test(text)) return {type: 'clarify_choice'};
   return null;
 }
@@ -84,9 +106,10 @@ function commercialReply(action) {
         availability:'De acuerdo. Mantengo seleccionado ese plan; cuando quieras, revisamos su disponibilidad y condiciones.',
         party:'Claro, seguimos con el plan elegido. Para avanzar, \u00bfcu\u00e1ntos adultos viajar\u00edan?',
         children:'Entendido. Para continuar con la cotizaci\u00f3n, \u00bfviajan menores? Si no, ind\u00edcame que viajan solo adultos.',
+        child_ages:'Claro. \u00bfQu\u00e9 edades tienen los menores que viajar\u00e1n?',
         name:'De acuerdo. Para asociar la solicitud, \u00bfa nombre de qui\u00e9n la preparo?',
         contact:'Entendido. Para guardar la solicitud necesito un correo o un tel\u00e9fono con indicativo internacional.',
-        consent:'Sin tu autorizaci\u00f3n no guardar\u00e9 tus datos ni iniciar\u00e9 la reserva. Podemos seguir resolviendo dudas generales.',
+        consent:'Para continuar con el registro falta tu autorizaci\u00f3n. \u00bfAutorizas a Turismo Tropical a guardar los datos compartidos para atender esta solicitud y gestionar la reserva?',
         acceptance:'Entendido. No confirmar\u00e9 la reserva sin tu aceptaci\u00f3n expresa. Si quieres, revisamos cualquier t\u00e9rmino antes de decidir.',
       };
       return prompts[action.pending_question]||'Claro, seguimos cuando quieras. \u00bfQu\u00e9 parte del viaje quieres revisar?';
@@ -103,4 +126,4 @@ function commercialReply(action) {
   }
 }
 
-module.exports = {classifyCommercialReply, commercialReply, commercialState, explicitExit, selectedOfferIndex};
+module.exports = {classifyCommercialReply, commercialReply, commercialState, explicitExit, offerSnapshot, selectedOfferIndex};

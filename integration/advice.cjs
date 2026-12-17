@@ -5,25 +5,31 @@ const {createHash} = require('node:crypto');
 const {approvedKnowledge} = require('../agent/policy.cjs');
 const {extractDiscovery,proposeDiscovery} = require('./travel-discovery.cjs');
 const {classifyCommercialReply,commercialReply,commercialState} = require('./commercial-continuity.cjs');
+const {advisorState,contextualAnswer,conversationContext,serviceRedirect} = require('./conversation-context.cjs');
 const prompt = fs.readFileSync(path.join(__dirname,'../agent/advisor-prompt.md'),'utf8');
 const fold = s => s.normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase();
 
 // The model may advise. Only the existing transaction controller can take actions.
-function needsOperation(message, section, dialog) {
+function needsOperation(message, section, dialog, context = null) {
   const s = fold(message).trim();
-  const commercial=classifyCommercialReply(message,commercialState(dialog));
+  if(contextualAnswer(message,context))return true;
+  const commercial=classifyCommercialReply(message,commercialState(dialog,context));
   if (commercial?.type==='reserve'||commercial?.type==='advance') return true;
   if (commercial) return false;
   if (/\btt-[a-f0-9]{10}\b/i.test(s)) return false;
   if ((dialog.booking_id || dialog.lookup_reference) && /cancel|elimin|borrar|editar|modific|cambiar|reprogram|anular/.test(s)) return false;
   const active = !dialog.booking_id && (dialog.offer || dialog.pending_booking_id || dialog.awaiting);
-  if (active && !/^(?:¿?)(?:que |por que |como |donde |cual |puedo |me explicas |y si )/.test(s)) return true;
+  const asksQuestion=/[¿?]|^(?:que |por que |como |donde |cual |cuando |cuanto |puedo |pueden |tienen |me explicas |explicame |cuentame |dime |y si )/.test(s);
+  const answersCurrentStep=!context||!context.last_assistant||context.question?.field===(dialog.offer?'acceptance':dialog.awaiting);
+  if (active && !asksQuestion && answersCurrentStep) return true;
+  if (active && /(?:me llamo|mi nombre es|a nombre de|@|\b\d{1,2}\s+adultos?\b|sin menores|solo adultos)/.test(s)) return true;
   if (/acepto|confirmo|autorizo|modificar|cambiar (?:mi |la )?reserva/.test(s) && active) return true;
   if (/\b(ya pague|ya transferi|pago realizado|comprobante|reembolso|reclamo|queja|cancelar|humano|hablar con (?:un |una )?(?:asesor|persona)|necesito un asesor)\b/.test(s)) return true;
-  if (/\b(cotiza\w*|cupos?|disponibilidad|apartar|reservar|acepto las condiciones|planes publicados|opciones publicadas|salidas publicadas|tarifas?|precios?|cuanto cuesta|cuanto vale)\b/.test(s) &&
+  if (/\b(cotiza\w*|cupos?|disponibilidad|apartar|reservar|reservame|reservalo|aparta(?:me|lo)|agendame|registrame|acepto las condiciones|planes publicados|opciones publicadas|salidas publicadas|tarifas?|precios?|cuanto cuesta|cuanto vale)\b/.test(s) &&
       !/^(?:¿?como (?:puedo |hago para )?|¿?donde (?:puedo )?|¿?que significa )/.test(s)) return true;
   if (/\b(mi reserva|mis reservas|otra reserva|nueva reserva|confirmo la reserva|estado de (?:la |mi )?reserva)\b/.test(s)) return true;
-  if (dialog.offers?.length && /^(?:la |el |opcion |la opcion )?(?:\d+|primera|segunda|tercera)[.! ]*$/.test(s)) return true;
+  if ((!context||context.question?.field==='package_choice') && dialog.offers?.length && /^(?:la |el |opcion |la opcion )?(?:\d+|primera|segunda|tercera)[.! ]*$/.test(s)) return true;
+  if (/\b(?:que (?:planes|paquetes|tours|salidas|opciones) (?:tienen|ofrecen|hay|manejan)|(?:muestra\w*|ver|busco) (?:los |sus |unos |algunos )?(?:planes|paquetes|tours)(?: disponibles)?)\b/.test(s)) return true;
   if (dialog.commercial?.active && /\b(?:otra opcion|otro paquete|otra alternativa|muestrame otra|ver otros planes|ver otras opciones)\b/.test(s)) return true;
   return /^(?:(?:quiero |deseo )?(?:viajar |ir )?a )?(?:cartagena|san andres|santa marta|punta cana)[.! ]*$/.test(s)
     && ['national','international','getaways'].includes(section);
@@ -60,14 +66,14 @@ function planAdvice(job, controller) {
   const index = conversation?.messages.findIndex(m => m.id === body.user_message_id && m.role === 'user');
   if (!(index >= 0)) return null;
   const last = conversation.messages[index];
+  const redirect=serviceRedirect(last.text);
+  if(redirect)return {serviceReply:redirect,context:{}};
   const dialog = controller.dialog(owner,id);
   const profile = controller.profile(owner);
   const clean = text => controller.sanitize(text,profile);
   const message = clean(last.text);
-  const commercialContext=commercialState(dialog),commercialAction=classifyCommercialReply(last.text,commercialContext);
-  if(commercialAction&&commercialAction.type!=='reserve'&&commercialAction.type!=='advance')
-    return {commercialReply:commercialReply(commercialAction),commercialAction,commercialContext,context:{}};
-  if(commercialAction&&(commercialAction.type==='reserve'||commercialAction.type==='advance'))return null;
+  const replyContext=conversationContext(conversation,last.id,dialog);
+  const commercialContext=commercialState(dialog,replyContext),commercialAction=classifyCommercialReply(last.text,commercialContext);
   const code=last.text.match(/\bTT-[a-f0-9]{10}\b/i)?.[0].toUpperCase();
   const bookings=controller.store.list(owner,'bookings');
   const byReference=code&&bookings.find(b=>String(b.reference||'').toUpperCase()===code);
@@ -83,7 +89,11 @@ function planAdvice(job, controller) {
     const memory=extractDiscovery(message,dialog.discovery||{});
     return {changeRequest,changeMemory:memory,booking,context:{changeRequest}};
   }
-  if (needsOperation(last.text,body.section,dialog)) return null;
+  if(contextualAnswer(last.text,replyContext))return null;
+  if(commercialAction&&dialog.offer&&['select','reserve','reject'].includes(commercialAction.type))return null;
+  if(commercialAction&&commercialAction.type!=='reserve'&&commercialAction.type!=='advance')
+    return {commercialReply:commercialReply(commercialAction),commercialAction,commercialContext,context:{}};
+  if (needsOperation(last.text,body.section,dialog,replyContext)) return null;
   const handoff=!!(code || matched) && /cancel|elimin|borrar|editar|modific|cambiar|reprogram|anular/i.test(last.text);
   const memory = extractDiscovery(message,dialog.discovery || {});
   const history = conversation.messages.slice(0,index).slice(-14).map(m => ({
@@ -94,10 +104,15 @@ function planAdvice(job, controller) {
   }));
   const knowledge = approvedKnowledge(controller.store.db.prepare('SELECT data FROM knowledge LIMIT 100').all()
     .map(r => JSON.parse(r.data))).filter(k => k.section === body.section).slice(0,5);
+  const state=advisorState(dialog,profile,replyContext);
+  if(state.pending_question)state.pending_question={...state.pending_question,text:clean(state.pending_question.text)};
   const input = JSON.stringify({
     today:new Date().toLocaleDateString('sv-SE',{timeZone:'America/Bogota'}),
     channel:body.channel || 'web', section:body.section, interaction:body.interaction,
-    booking, booking_lookup:code&&!booking?'unverified':null, handoff, requests, knowledge, history, travel_memory:memory, pending_step:dialog.awaiting || null, message
+    booking, booking_lookup:code&&!booking?'unverified':null, handoff, requests, knowledge, history, travel_memory:memory,
+    conversation_state:state,
+    last_assistant:replyContext.last_assistant?{...replyContext.last_assistant,text:clean(replyContext.last_assistant.text).slice(-1800)}:null,
+    pending_step:replyContext.question?.field || null, message
   });
   return {context:{prompt,input},memory,booking,handoff};
 }
@@ -139,6 +154,10 @@ async function readAdvice(response, publish) {
 }
 
 async function runAdvice({job,controller,store,config,fetchWorkflow,publish,contexts,plan}) {
+  if(plan.serviceReply){
+    const id='reply-'+createHash('sha256').update(job.id).digest('hex').slice(0,40);
+    return controller.saveAdvice(job,{id,role:'assistant',at:new Date().toISOString(),text:plan.serviceReply});
+  }
   if(plan.commercialReply){
     const dialog=controller.dialog(job.owner,job.conversation_id),state={...commercialState(dialog),...(plan.commercialContext||{})};
     const action=plan.commercialAction||{};
@@ -154,7 +173,7 @@ async function runAdvice({job,controller,store,config,fetchWorkflow,publish,cont
       state.active=true;state.intent='browsing';state.pending_question='package_choice';
       const departureId=action.offer?.departure_id;
       state.rejected_departure_ids=[...new Set([...(state.rejected_departure_ids||[]),...(departureId?[departureId]:[])])];
-      if(state.selected?.departure_id===departureId){state.selected=null;dialog.selected_departure=null;}
+      if(state.selected?.departure_id===departureId){state.selected=null;dialog.selected_departure=null;dialog.awaiting=null;}
     }
     if(action.type==='clarify_rejection'||action.type==='clarify_choice'){
       state.active=true;state.intent='browsing';state.pending_question='package_choice';

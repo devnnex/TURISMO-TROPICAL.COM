@@ -6,7 +6,7 @@
   "scripts": {
     "start": "node server.cjs",
     "check": "node tests/check-syntax.cjs",
-    "test": "node tests/backend.cjs && node agent/policy.test.cjs && node tests/travel-discovery.cjs && node tests/job-runner.cjs && node tests/conversation-buffer.cjs && node tests/controller-buffer.cjs && node tests/controller.cjs && node tests/gateway.cjs && node tests/smoke.cjs && node tests/sync.cjs && node tests/chat-experience.cjs && node tests/booking-celebration.cjs && node tests/pwa.cjs && node tests/pwa-push.cjs",
+    "test": "node tests/backend.cjs && node agent/policy.test.cjs && node tests/travel-discovery.cjs && node tests/job-runner.cjs && node tests/conversation-buffer.cjs && node tests/controller-buffer.cjs && node tests/controller.cjs && node tests/customer-service.cjs && node tests/gateway.cjs && node tests/smoke.cjs && node tests/sync.cjs && node tests/chat-experience.cjs && node tests/booking-celebration.cjs && node tests/pwa.cjs && node tests/pwa-push.cjs",
     "test:backend": "node tests/backend.cjs",
     "test:ui": "node tests/smoke.cjs",
     "test:sync": "node tests/sync.cjs",

@@ -86,6 +86,8 @@ assert(validateAcceptance(acceptance).ok);
 assert.equal(validateAcceptance(acceptance).acceptance.reference, 'conversation-one/accept-message-one');
 pass('Contextual explicit acceptance cites the actual message and policy');
 for (const message of [
+  'Sí',
+  'Perfecto',
   'Me interesa.',
   'No acepto esa reserva.',
   'Acepto, pero cambia las fechas.',

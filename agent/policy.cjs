@@ -221,7 +221,6 @@ function validateAcceptance(input) {
   if (input.current_offer_fingerprint && input.current_offer_fingerprint !== offer.fingerprint)
     return reject('offer_changed');
   const acceptedPhrases = new Set([
-    'si',
     'si acepto',
     'acepto',
     'confirmo',

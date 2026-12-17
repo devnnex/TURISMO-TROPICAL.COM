@@ -14,6 +14,7 @@ for (const file of [
   'integration/travel-discovery.cjs',
   'integration/advice.cjs',
   'integration/commercial-continuity.cjs',
+  'integration/conversation-context.cjs',
   'integration/job-runner.cjs',
   'integration/conversation-buffer.cjs',
   'admin-assistant.js',
@@ -33,4 +34,10 @@ for (const file of [
   new vm.Script(fs.readFileSync(file, 'utf8'), { filename: file });
   console.log('Syntax OK: ' + file);
 }
-for (const file of ['appsscript.json', 'package.json']) JSON.parse(fs.readFileSync(file, 'utf8'));
+for (const file of ['appsscript.json', 'package.json', 'n8n/turismo-tropical.workflow.json', 'n8n/tropi-stream.workflow.json']) {
+  const value = JSON.parse(fs.readFileSync(file, 'utf8'));
+  for (const node of value.nodes || []) {
+    if (node.type === 'n8n-nodes-base.code' && typeof node.parameters?.jsCode === 'string')
+      new Function(node.parameters.jsCode);
+  }
+}

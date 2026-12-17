@@ -277,6 +277,7 @@ body:is(.travel-page,.admin-page) .modal :is(dt, .form-note) {
 .password-feedback {font-size:14px;color:#88420a}
 .password-feedback[data-valid=true]{color:#087451}
 .account-recovery button:disabled{opacity:.6}
+.admin-page .account-success{padding:12px 14px;background:#e9faf1;border:1px solid #a5dabe;border-radius:10px;color:#146644;font-size:15px;line-height:1.45}
 .admin-page .account-back { display:block; margin:22px auto 0; }
 .admin-page .recovery-settings { padding:22px; margin-bottom:18px; display:grid; gap:12px; }
 .admin-page .recovery-settings h2 { font-size:19px; margin:0; }

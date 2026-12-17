@@ -1,6 +1,6 @@
 /* Cache app assets only. Never cache API responses, credentials or private records. */
 'use strict';
-const TT_CACHE = 'turismo-tropical-shell-v14';
+const TT_CACHE = 'turismo-tropical-shell-v15';
 const TT_SCOPE = self.registration.scope;
 const TT_ASSETS = [
   'index.html',

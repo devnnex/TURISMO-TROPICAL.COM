@@ -250,7 +250,7 @@ function createGateway({root,store:providedStore,backendCall,fetchWorkflow=fetch
    }
    const rateSession=session(req);limit(req,rateSession?'api-session:'+rateSession.id:'api');
    if(req.method==='POST')origin(req);
-   if(url.pathname==='/api/session'&&req.method==='GET'){let s=session(req),appSession; if(!s){s=store.createSession();setCookie(res,s,req);if(fromPages(req))appSession=appToken(s,req);}return json(res,200,{ok:true,data:{appSession,role:s.role,session_scope:hash(s.id).slice(0,16),connected:!!(backendCall||config().hmacKey),workflow:'/api/gateway',vapidPublicKey:push.publicKey,recoveryEmail:s.role==='admin'?account.address():undefined,...await snapshot(s)}});}
+   if(url.pathname==='/api/session'&&req.method==='GET'){let s=session(req),appSession; if(!s){s=store.createSession();setCookie(res,s,req);if(fromPages(req))appSession=appToken(s,req);}return json(res,200,{ok:true,data:{appSession,role:s.role,ownerSetup:url.searchParams.get('panel')==='1'&&account.setupRequired(),session_scope:hash(s.id).slice(0,16),connected:!!(backendCall||config().hmacKey),workflow:'/api/gateway',vapidPublicKey:push.publicKey,recoveryEmail:s.role==='admin'?account.address():undefined,...await snapshot(s)}});}
    if(req.method==='POST' && url.pathname==='/api/admin/forgot'){
     limit(req,'forgot',5);
     return json(res,202,{ok:true,data:account.forgot(await body(req))});
@@ -268,7 +268,7 @@ function createGateway({root,store:providedStore,backendCall,fetchWorkflow=fetch
     return json(res,200,{ok:true,data:await account.register(await body(req))});
    }
    if(url.pathname==='/api/admin/login'&&req.method==='POST'){
-    limit(req,'login',8);const p=await body(req),cfg=config();if(!constant(p.username,cfg.adminUser)||!await account.verify(p.password))throw new GatewayError('LOGIN_FAILED','Usuario o contraseña no válidos.',false,401);const old=session(req);if(old){store.db.prepare('DELETE FROM subscriptions WHERE owner=?').run(old.id);store.deleteSession(old.id);}const s=store.createSession('admin');setCookie(res,s,req);return json(res,200,{ok:true,data:{appSession:fromPages(req)&&p.appSession===true?appToken(s,req):undefined,role:'admin',session_scope:hash(s.id).slice(0,16),vapidPublicKey:push.publicKey,recoveryEmail:s.role==='admin'?account.address():undefined,...await snapshot(s)}});
+    limit(req,'login',8);const p=await body(req);if(account.setupRequired()||!constant(typeof p.username==='string'?p.username.trim().toLowerCase():'',account.username().toLowerCase())||!await account.verify(p.password))throw new GatewayError('LOGIN_FAILED','Usuario o contraseña no válidos.',false,401);const old=session(req);if(old){store.db.prepare('DELETE FROM subscriptions WHERE owner=?').run(old.id);store.deleteSession(old.id);}const s=store.createSession('admin');setCookie(res,s,req);return json(res,200,{ok:true,data:{appSession:fromPages(req)&&p.appSession===true?appToken(s,req):undefined,role:'admin',session_scope:hash(s.id).slice(0,16),vapidPublicKey:push.publicKey,recoveryEmail:s.role==='admin'?account.address():undefined,...await snapshot(s)}});
    }
    if(url.pathname==='/api/admin/logout'&&req.method==='POST'){const s=session(req);if(s){store.db.prepare('DELETE FROM subscriptions WHERE owner=?').run(s.id);store.deleteSession(s.id);}setCookie(res,null,req);return json(res,200,{ok:true,data:{logged_out:true}});}
    const s=session(req);if(!s)throw new GatewayError('SESSION_REQUIRED','La sesión expiró. Vuelve a abrir el sitio.',false,401);

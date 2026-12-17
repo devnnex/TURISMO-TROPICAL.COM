@@ -93,6 +93,10 @@ function planAdvice(job, controller) {
     return {changeRequest,changeMemory:memory,booking,context:{changeRequest}};
   }
   if(contextualAnswer(last.text,replyContext))return null;
+  const meaning=acceptanceIntent(last.text).kind;
+  if(replyContext.question?.field==='data_review' && (dialog.contact_review||dialog.interpretation_review) && !/[¿?]/.test(last.text))return null;
+  if(dialog.offer && replyContext.last_assistant?.id===dialog.offer.message_id &&
+     ['explicit','affirmative','negative','conditional','unclear'].includes(meaning) && !/[¿?]/.test(last.text))return null;
   if(commercialAction&&dialog.offer&&['select','reserve','reject'].includes(commercialAction.type))return null;
   if(commercialAction&&commercialAction.type!=='reserve'&&commercialAction.type!=='advance')
     return {commercialReply:commercialReply(commercialAction),commercialAction,commercialContext,context:{}};
@@ -107,6 +111,9 @@ function planAdvice(job, controller) {
   }));
   const knowledge = approvedKnowledge(controller.store.db.prepare('SELECT data FROM knowledge LIMIT 100').all()
     .map(r => JSON.parse(r.data))).filter(k => k.section === body.section).slice(0,5);
+  const reviewedAnswer = !dialog.awaiting && !dialog.offer && !dialog.commercial?.active && !matched && !code
+    && knowledge.find(item => fold(item.question)===fold(message));
+  if(reviewedAnswer) return {serviceReply:reviewedAnswer.answer,context:{}};
   const state=advisorState(dialog,profile,replyContext);
   if(state.pending_question)state.pending_question={...state.pending_question,text:clean(state.pending_question.text)};
   const input = JSON.stringify({

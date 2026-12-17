@@ -12,6 +12,7 @@ function acceptanceIntent(message) {
   if(/^[\s¿?]*[¿?]/.test(message)||(/[¿?]/.test(message)&&!/^(?:si|claro|de acuerdo|acepto|confirmo)/.test(text)))return {kind:'question',text};
   const explicit=/\b(?:acepto|aceptamos|confirmo|confirmamos|autorizo (?:la |mi )?reserva|estoy de acuerdo|estamos de acuerdo|de acuerdo con (?:los |las )?(?:terminos|condiciones)|puedes (?:confirmar|registrar|hacer) (?:la |mi )?reserva|procede con (?:la |mi )?reserva|haz (?:la |mi )?reserva|reservalo|confirmala)\b/.test(text);
   if(explicit)return {kind:'explicit',text};
+  if (/^(?:(?:si|claro|correcto|perfecto|listo) )?(?:todo (?:esta )?(?:correcto|bien|en orden)|(?:los datos|la informacion) (?:estan|son|es|esta) (?:correctos?|bien)|asi (?:esta bien|es))(?: (?:dale|adelante|puedes continuar|sigamos|gracias|por favor))*$/.test(text))return {kind:'affirmative',text};
   const lastClause=normalizeCustomerText(String(message).split(/[,;\n]/).filter(value=>value.trim()).at(-1)||'').replace(/[¡!¿?.,;:]+/g,' ').replace(/\s+/g,' ').trim();
   const affirmative=/^(?:si(?: (?:por favor|gracias|adelante|claro|perfecto|esta bien|todo correcto|es correcto|me sirve))?|claro(?: que si)?|de acuerdo|dale|listo|ok|okay|va|vale|de una|hagamoslo|adelante|(?:ese |este )?(?:plan |paquete )?me sirve|todo (?:esta )?(?:correcto|bien)|(?:los datos|la informacion) (?:son|estan|esta|es) (?:correctos?|bien)|esta correcto|correcto|perfecto|asi es)(?: (?:gracias|por favor))?$/;
   if(affirmative.test(text)||affirmative.test(lastClause))return {kind:'affirmative',text};

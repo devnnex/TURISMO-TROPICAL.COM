@@ -13,9 +13,24 @@ function createAccount({store,config,backendCall}) {
   const db=store.db;
   db.exec('CREATE TABLE IF NOT EXISTS booking_mail(id TEXT PRIMARY KEY, attempts INTEGER DEFAULT 0, next_run INTEGER DEFAULT 0, sent INTEGER DEFAULT 0)');
   const address=()=>store.get('admin:email') || email(config().adminEmail);
+  const setupRequired=()=>store.get('admin:setup-required')===true;
+  const username=()=>store.get('admin:username') || config().adminUser || 'admin';
+  const clearSessions=()=>db.exec("DELETE FROM subscriptions WHERE owner IN (SELECT id FROM sessions WHERE role='admin'); DELETE FROM sessions WHERE role='admin';");
+  function beginSetup() {
+    const to=address();
+    if(!validEmail(to))reject('INVALID_EMAIL','Vincula primero el correo de recuperación del jefe.');
+    db.exec('BEGIN IMMEDIATE');
+    try {
+      store.set('admin:email',to);
+      store.set('admin:setup-required',true);
+      db.prepare("DELETE FROM kv WHERE k IN ('admin:username','admin:password','admin:reset')").run();
+      clearSessions();
+      db.exec('COMMIT');
+    } catch(error){db.exec('ROLLBACK');throw error;}
+  }
   let hashing=false, delivering=false;
   async function verify(password) {
-    if (typeof password!=='string' || password.length>256 || !password) return false;
+    if (setupRequired() || typeof password!=='string' || password.length>256 || !password) return false;
     const saved=store.get('admin:password');
     if (!saved) {
       const initial=config().adminPassword;
@@ -49,7 +64,7 @@ function createAccount({store,config,backendCall}) {
     if(validEmail(to) && to===address() && (!prior || prior.created+60000<=now)) {
       const token=crypto.randomBytes(32).toString('base64url');
       const digest=hash(token);
-      store.set('admin:reset',{digest,created:now,expires:now+15*60000});
+      store.set('admin:reset',{digest,created:now,expires:now+15*60000,setup:setupRequired()});
       mail('mail.reset',{email:to,token,site:config().adminSite},'reset-'+crypto.randomUUID()).then(()=>{
         store.set('admin:last-recovery-delivery',{accepted:true,at:Date.now()});
       }).catch(()=>{
@@ -61,15 +76,21 @@ function createAccount({store,config,backendCall}) {
   }
   async function reset(payload) {
     const {token,password}=payload;
+    const setup=setupRequired();
+    const nextUsername=typeof payload.username==='string'?payload.username.trim().toLowerCase():'';
     function validate() {
       const pending=store.get('admin:reset');
-      if(typeof token!=='string'||token.length!==43||!pending||pending.expires<=Date.now()||
+      if(typeof token!=='string'||token.length!==43||!pending||pending.expires<=Date.now()||!!pending.setup!==setup||setupRequired()!==setup||
          !crypto.timingSafeEqual(Buffer.from(pending.digest),Buffer.from(hash(token))))
         reject('LINK_INVALID','Este enlace venció o ya se usó. Solicita uno nuevo.');
     }
     validate();
     if(typeof password!=='string'||password.length<12||password.length>256||!password.trim())
       reject('WEAK_PASSWORD','Elige una contraseña de 12 a 256 caracteres.');
+    if(Object.hasOwn(payload,'confirm')&&password!==payload.confirm)
+      reject('PASSWORD_MISMATCH','Las contraseñas no coinciden.');
+    if(setup&&!/^[a-z0-9][a-z0-9._-]{2,39}$/.test(nextUsername))
+      reject('INVALID_USERNAME','Elige un usuario de 3 a 40 caracteres. Usa letras, números, puntos, guiones o guiones bajos.');
     if(hashing)reject('BUSY','Espera un momento y vuelve a intentarlo.',429);
     hashing=true;
     try {
@@ -79,11 +100,13 @@ function createAccount({store,config,backendCall}) {
       try {
         validate();
         store.set('admin:password',{salt,digest});
+        if(setup){store.set('admin:username',nextUsername);store.set('admin:setup-required',false);}
         store.set('admin:reset',null);
-        db.exec("DELETE FROM subscriptions WHERE owner IN (SELECT id FROM sessions WHERE role='admin'); DELETE FROM sessions WHERE role='admin'; COMMIT");
+        clearSessions();
+        db.exec('COMMIT');
       } catch(error){db.exec('ROLLBACK');throw error;}
     } finally {hashing=false;}
-    return {changed:true};
+    return {changed:true,created:setup,username:username()};
   }
   function queue(booking) {
     if(booking.status!=='confirmed')return {queued:false,status:'not_confirmed'};
@@ -104,6 +127,6 @@ function createAccount({store,config,backendCall}) {
         .run(Date.now()+Math.min(3600000,30000*2**row.attempts),row.id);
     } finally {delivering=false;}
   }
-  return {address,verify,register,forgot,reset,queue,flush};
+  return {address,username,setupRequired,beginSetup,verify,register,forgot,reset,queue,flush};
 }
 module.exports={createAccount};

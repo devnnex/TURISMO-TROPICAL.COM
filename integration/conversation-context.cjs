@@ -26,8 +26,8 @@ function questionFrom(text) {
   if(/correo|email|e-mail/.test(requested))fields.push('email');
   if(/telefono|celular|numero de contacto|numero con indicativo/.test(requested))fields.push('phone');
   let field = null;
-  if(/confirmas (?:que )?(?:los |estos )?datos|son correctos (?:los |estos )?datos/.test(s))field='data_review';
-  else if (/acept|terminos|condiciones/.test(s) && /confirm|reserva|continuar/.test(s)) field = 'acceptance';
+  if (/acept|terminos|condiciones/.test(s) && /confirm|reserva|continuar/.test(s)) field = 'acceptance';
+  else if(/confirmas.*(?:datos|informacion)|(?:datos|informacion).*(?:correct|bien)|(?:es|son) correct[oa]s?/.test(s))field='data_review';
   else if (/autoriz|consientes|permiso/.test(s) && /datos|guardar|tratamiento/.test(s)) field = 'consent';
   else if (/adultos/.test(s) && /cuantos|cuantas/.test(s)) field = 'party';
   else if (/edades|que edad|cuantos anos/.test(s)) field = 'child_ages';
@@ -74,8 +74,10 @@ function contextualAnswer(message, context) {
   if(field==='customer_details'||context?.question?.fields?.length){const parsed=contactDetails(message,context);if(Object.keys(parsed.details).length||parsed.review.length)return {field:'customer_details'};}
   if (field === 'children' && affirmation !== null) return {field,has_children:affirmation};
   if (field === 'party' || field === 'travelers') {
-    const count = text.match(/^(?:somos |viajamos |son )?(\d{1,2})(?: (?:adultos|personas|viajeros|pasajeros))?(?: gracias)?$/);
-    if (count && Number(count[1]) > 0) return {field,count:Number(count[1])};
+    const count = text.match(field==='party'
+      ? /^(?:(?:si|correcto|bueno) )?(?:(?:ya te dije que )?(?:somos|viajamos|son) )?(\d{1,2})(?: (?:adultos?|grandes))?(?: (?:y )?(\d{1,2}) (?:ninos|ninas|menores|peques))?(?: (?:gracias|en total))?$/
+      : /^(?:somos |viajamos |son )?(\d{1,2})(?: (?:adultos|personas|viajeros|pasajeros))?(?: gracias)?$/);
+    if (count && Number(count[1]) > 0) return {field,count:Number(count[1]),...(count[2]!=null?{children:Number(count[2])}:{})};
   }
   if (field === 'child_ages') {
     if (affirmation === false) return {field:'children',has_children:false};

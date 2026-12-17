@@ -9,6 +9,12 @@ const {contextualAnswer,conversationContext,isBareName,numberText}=require('./co
 const {acceptanceIntent,contactDetails,normalizeCustomerText}=require('./customer-details.cjs');
 const fold=normalizeCustomerText;
 const hash=s=>crypto.createHash('sha256').update(String(s)).digest('hex');
+const groupSignature = slots => JSON.stringify([slots.adults ?? null, slots.child_ages || [], slots.days ?? null, slots.accommodation ?? null]);
+function confirmationKey(section, message) {
+ const normalized = fold(message).replace(/[¡!.,]/g, '').trim();
+ if (normalized.length < 4 || !/^[a-z ]{4,50}$/.test(normalized) || /\b(?:no|sin|si|cambia\w*|otra|otro|solo|falta\w*|salvo|excepto|reserva\w*|acepto|confirmo)\b/.test(normalized)) return null;
+ return hash(section + ':offer-interpretation:' + normalized);
+}
 const sections=['inspiration','national','international','getaways','flights','bookings'];
 const money=(minor,currency='COP')=>new Intl.NumberFormat('es-CO',{style:'currency',currency,maximumFractionDigits:0}).format(Number(minor)/100);
 const now=()=>new Date().toISOString();
@@ -182,17 +188,23 @@ class Controller{
   const name=String(text).match(/(?:me llamo|mi nombre es|a nombre de)\s+([\p{L}][\p{L} .'-]{1,80}?)(?=\s+(?:y mi|mi correo|correo|email|telefono|somos|viajamos)|[,;\n]|$)/iu);if(name)contact.name=name[1].trim();
   if(current.question?.field==='name'&&!email&&!phone&&isBareName(text))contact.name=String(text).trim();
   const people=s.match(/(?:somos|viajamos|para|van)\s+(\d{1,2})\s*(?:personas|adultos|viajeros)?/),adults=s.match(/(\d{1,2})\s*adultos?/);
-  if(people){const total=Number(people[1]);if(Number.isSafeInteger(slots.party_total)&&slots.party_total!==total){slots.adults=null;slots.child_ages=[];slots.children_known=false;slots.accommodation=null;}slots.party_total=total;}
+  if(people&&answer?.field!=='party'){const total=Number(people[1]);if(Number.isSafeInteger(slots.party_total)&&slots.party_total!==total){slots.adults=null;slots.child_ages=[];slots.children_known=false;slots.accommodation=null;}slots.party_total=total;}
   if(adults)slots.adults=Number(adults[1]);
   const date=String(text).match(/\b(\d{4}-\d{2}-\d{2})\b/);if(date&&Number.isFinite(Date.parse(date[1]+'T12:00:00Z')))slots.departure_date=date[1];
   const child=s.matchAll(/(?:nino|nina|menor|hijo|hija)\s*(?:de)?\s*(\d{1,2})\s*(?:anos)?/g);const ages=[...child].map(m=>Number(m[1]));if(ages.length)slots.child_ages=ages;
   if(/sin ninos|sin menores|solo adultos|no hay menores/.test(s)){slots.child_ages=[];slots.children_known=true;}
   if(ages.length)slots.children_known=true;
-  if(answer?.field==='party')slots.adults=answer.count;
+  if(answer?.field==='party'){
+   slots.adults=answer.count;
+   if(answer.children!==undefined){
+    slots.children_count=answer.children;
+    if(!answer.children)slots.child_ages=[];
+   }
+  }
   if(answer?.field==='travelers'){if(slots.party_total!==answer.count){slots.adults=null;slots.child_ages=[];slots.children_known=false;}slots.party_total=answer.count;}
   if(answer?.field==='children'){
    slots.children_present=answer.has_children;slots.children_known=!answer.has_children;
-   if(!answer.has_children)slots.child_ages=[];
+   if(!answer.has_children){slots.child_ages=[];slots.children_count=0;}
   }
   if(answer?.field==='child_ages'){const remaining=Number(slots.children_count)-slots.child_ages.length;slots.child_ages=remaining>0&&slots.child_ages.length&&answer.ages.length<=remaining?[...slots.child_ages,...answer.ages]:answer.ages;slots.children_known=slots.children_count==null||slots.child_ages.length===slots.children_count;slots.children_present=true;}
   if(!context?.history&&answer?.accepted&&answer.field==='origin_confirmation'&&dialog.commercial?.selected?.origin)slots.origin=dialog.commercial.selected.origin;
@@ -213,13 +225,17 @@ class Controller{
    const context={...conversationContext(conversation,message.id,dialog),history};
    const extracted=this.extract(message.text,profile,dialog,context),before=dialog.discovery||{},memory=extractDiscovery(fold(message.text),before);
    dialog.slots=extracted.slots;profile=extracted.profile;
+   const turnAnswer=contextualAnswer(message.text,context);
+   const parsedGroup=turnAnswer?.field==='party';
    for(const key of ['origin','departure_date','return_date','party_total','adults','child_ages','children_count','budget_minor','currency','days']){
+    if(parsedGroup&&['party_total','adults','child_ages','children_count'].includes(key))continue;
     if(memory[key]!=null&&(dialog.slots[key]==null||JSON.stringify(memory[key])!==JSON.stringify(before[key])))dialog.slots[key]=memory[key];
    }
-   if(memory.selected_region)dialog.slots.destination=memory.selected_region;
+   if(memory.selected_region&&(!dialog.selected_departure||memory.selected_region!==before.selected_region))dialog.slots.destination=memory.selected_region;
    if(Number.isSafeInteger(dialog.slots.children_count)){
     dialog.slots.children_present=dialog.slots.children_count>0;
     dialog.slots.children_known=dialog.slots.child_ages.length===dialog.slots.children_count;
+    if(Number.isSafeInteger(dialog.slots.adults))dialog.slots.party_total=dialog.slots.adults+dialog.slots.children_count;
    }
    for(const key of ['adults','party_total','child_ages','children_count'])if(dialog.slots[key]!=null)memory[key]=dialog.slots[key];
    dialog.discovery=memory;
@@ -239,6 +255,23 @@ class Controller{
    }
   };
   if(dialog.capture_version!==1){for(const message of messages.slice(0,index).filter(m=>m.role==='user'))apply(message,true);dialog.capture_version=1;}
+  // Recover a count missed by an older parser only within this trip's collection.
+  if (!dialog.slots.adults && !dialog.cycle && ['party','children','child_ages','name','contact','consent'].includes(dialog.awaiting)) {
+   const history = messages.slice(0,index);
+   for (let position=history.length-1;position>=0;position--) {
+    const turn=history[position];
+    if(turn.role!=='user')continue;
+    const previous=history.slice(0,position).findLast(item=>item.role==='assistant');
+    if(!previous || !/adultos/.test(fold(previous.text)))continue;
+    const recovered=contextualAnswer(turn.text,conversationContext(conversation,turn.id,dialog));
+    if(recovered?.field!=='party')continue;
+    const declared=dialog.slots.party_total;
+    if(declared!=null&&declared!==recovered.count+(recovered.children??dialog.slots.children_count??0))break;
+    dialog.slots.adults=recovered.count;
+    if(dialog.slots.children_count==null&&recovered.children!=null)dialog.slots.children_count=recovered.children;
+    break;
+   }
+  }
   const prior=JSON.stringify({slots:dialog.slots,profile}),reply=conversationContext(conversation,messages[index].id,dialog),answer=contextualAnswer(messages[index].text,reply);
   dialog.conversation_id=conversation.id;dialog.last_user_id=messages[index].id;apply(messages[index]);
   if(dialog.interpretation_review&&answer?.field==='data_review'){
@@ -282,9 +315,12 @@ class Controller{
   const prompt=fs.readFileSync(path.join(__dirname,exploring?'../agent/advisor-prompt.md':'../agent/classifier-prompt.md'),'utf8');const makeBody=model=>({model,messages:[{role:'system',content:prompt},{role:'user',content:JSON.stringify(exploring?{interaction:context.interaction,message:context.message,recent_messages:recent.slice(-3),last_question:context.last_question,travel_memory:context.travel_memory,guide:context.conversation_guide}:context)}],temperature:0.2,max_tokens:exploring?600:900,...(!exploring?{response_format:{type:'json_object'}}:{})});
   const directCatalogRequest=/\b(?:planes publicados|opciones publicadas|salidas publicadas|ver planes|mostrar planes|paquetes disponibles|ver opciones|otra opcion|otro paquete|otra alternativa|muestrame otra|ver otros planes|ver otras opciones)\b/.test(text)||offers.some(o=>text.includes(fold(o.trip.name.split(' · ')[0])));
   const missingParty=dialog.awaiting==='party'&&!Number.isSafeInteger(dialog.slots.adults)&&!/\b(?:personas|viajeros|pasajeros)\b/.test(text);
-  const needsInterpretation=!greeting&&!dialog.booking_id&&!answer&&!['reserve','advance'].includes(commercialAction?.type)&&(!this.store.get('captured:'+job.id)?.has_data||missingParty)&&!dialog.contact_review&&!dialog.interpretation_review&&!!(dialog.awaiting||dialog.offer)&&acceptanceIntent(last.text).kind==='unclear';
+  const meaning = acceptanceIntent(last.text);
+  const key = dialog.offer && dialog.offer.message_id===replyContext.last_assistant?.id && meaning.kind==='unclear' && confirmationKey(local.section,last.text);
+  const learnedConfirmation = key && this.store.db.prepare('SELECT 1 FROM booking_intent_examples WHERE id=? AND learned_at>?').get(key,Date.now()-90*86400000);
+  const needsInterpretation=!learnedConfirmation&&!greeting&&!dialog.booking_id&&!answer&&!['reserve','advance'].includes(commercialAction?.type)&&(!this.store.get('captured:'+job.id)?.has_data||missingParty)&&!!(dialog.awaiting||dialog.offer||dialog.contact_review||dialog.interpretation_review)&&meaning.kind==='unclear';
   const requires_model=needsInterpretation||(!greeting&&!dialog.booking_id&&!dialog.awaiting&&!dialog.offer&&!directCatalogRequest&&!['reserve','advance'].includes(commercialAction?.type));
-  const prepared={ok:true,section:local.section,requires_model:answer?false:requires_model,body:makeBody(this.config().model),fallback_body:makeBody(this.config().fallbackModel),context,reply_context:replyContext,last_message:last,profile,dialog,offers,discovery,exploring};
+  const prepared={ok:true,section:local.section,requires_model:answer?false:requires_model,body:makeBody(this.config().model),fallback_body:makeBody(this.config().fallbackModel),context,reply_context:replyContext,last_message:last,profile,dialog,offers,discovery,exploring,learned_confirmation:learnedConfirmation?key:null};
   this.store.set('prepared:'+job.id,prepared);return {ok:true,context_version:2,section:prepared.section,exploration:exploring,requires_model:prepared.requires_model,body:prepared.body,fallback_body:prepared.fallback_body};
  }
  async ensureProspect(job,profile){
@@ -313,10 +349,16 @@ class Controller{
   const conclude=(message,extra={})=>({message:message?.trim() || '¿Qué destino te interesa y desde dónde viajarías?',...extra});
   if(dialog.contact_review){
    const review=dialog.contact_review;
-   if(review.rejected||review.items.some(item=>!item.suggested))return conclude('Gracias. Escríbeme el correo correcto y el teléfono con su indicativo de país, por ejemplo +57 si corresponde a Colombia. Conservo los demás datos del viaje.');
+   if(review.rejected||review.items.some(item=>!item.suggested)){
+    const missing=review.items.map(item=>item.field==='email'?'el correo correcto':'el teléfono con indicativo de país');
+    return conclude(`¿Me compartes ${missing.join(' y ')}? Ya tengo los demás datos del viaje.`);
+   }
    const values={...profile,...Object.fromEntries(review.items.map(item=>[item.field,item.suggested]))};
    const changes=review.items.map(item=>item.field==='email'?`El correo escrito fue ${item.provided}; propongo ${item.suggested}.`:`El número ${item.provided} llegó sin indicativo; propongo ${item.suggested} (Colombia).`).join('\n');
-   return conclude(`Reviso el contacto antes de continuar:\n${values.name?'Titular: '+values.name+'\n':''}${values.email?'Correo: '+values.email+'\n':''}${values.phone?'Teléfono: '+values.phone+'\n':''}\n${changes}\n\n¿Confirmas que estos datos son correctos?`);
+   const prompt=plan?.acceptance_candidate==='explicit'
+    ? 'Entendí que quieres continuar. Confírmame este dato antes de usarlo en la reserva.'
+    : 'Reviso el contacto antes de continuar:';
+   return conclude(`${prompt}\n${values.name?'Titular: '+values.name+'\n':''}${values.email?'Correo: '+values.email+'\n':''}${values.phone?'Teléfono: '+values.phone+'\n':''}\n${changes}\n\n¿Confirmas que estos datos son correctos?`);
   }
   if(plan?.interpretation_review&&!dialog.offer){
    const proposed={};
@@ -376,12 +418,27 @@ class Controller{
   }
   if(dialog.offer_invalidated)return conclude('El resumen anterior necesita una revisi\u00f3n por el cambio que solicitaste. Un asesor debe preparar nuevas condiciones antes de confirmar.',{handoff:true});
   if(dialog.offer){
-    const lastAssistant=[...(this.assertConversation(job.owner,job.conversation_id).messages||[])].reverse().find(m=>m.role==='assistant');
+    const lastAssistant=replyContext.last_assistant;
     const decision=validateAcceptance({message:last.text,session_id:this.canonicalSession(job.owner),section,conversation_id:job.conversation_id,message_id:last.id,last_assistant_message_id:lastAssistant?.id,active_offer:dialog.offer,current_quote_id:dialog.quote_id,current_policy_version:dialog.offer.policy_version,current_offer_fingerprint:dialog.offer.fingerprint});
     const meaning=acceptanceIntent(last.text),summary=(this.assertConversation(job.owner,job.conversation_id).messages||[]).find(m=>m.id===dialog.offer.message_id)?.text||'';
+    const offer = dialog.offer;
+    const requestChanged = offer.group_signature && offer.group_signature!==groupSignature(slots);
+    const dateChanged = slots.departure_date && slots.departure_date!==offer.departure_date;
+    if (decision.ok && (requestChanged || dateChanged)) {
+     dialog.offer_invalidated=true;
+     this.saveDialog(job.owner,job.conversation_id,dialog);
+     return conclude('Cambió la fecha o la composición del grupo. El equipo debe actualizar el precio y las condiciones antes de que confirmes.',{handoff:true});
+    }
     if(!decision.ok&&meaning.kind==='negative')return conclude('Entendido. La reserva no se confirmará. ¿Qué duda o condición del plan quieres revisar?');
     if(!decision.ok&&meaning.kind==='conditional'){dialog.offer_invalidated=true;this.saveDialog(job.owner,job.conversation_id,dialog);return conclude('Recibí la condición que planteas. El equipo debe revisarla y presentar la propuesta ajustada antes de confirmar la reserva.',{handoff:true});}
-    if(!decision.ok&&meaning.kind==='unclear'&&plan?.acceptance_candidate==='explicit')return conclude('Entendí que deseas confirmar esta propuesta. Reviso contigo la información vigente:\n\n'+summary+'\n\n¿Confirmas que los datos son correctos y aceptas las condiciones de esta reserva?',{offer:{quote_id:dialog.quote_id,policy_version:dialog.offer.policy_version}});
+    if (!decision.ok && meaning.kind==='unclear' &&
+        (prepared.learned_confirmation || plan?.acceptance_candidate==='explicit') &&
+        lastAssistant?.id===offer.message_id && Date.parse(offer.expires_at)>Date.now()) {
+     return conclude(`Entendí que deseas confirmar. ¿Aceptas las condiciones de la propuesta anterior para ${offer.travelers} viajeros, con salida el ${offer.departure_date} por ${money(offer.total_minor,offer.currency)}, y autorizas que registre la reserva?`,{
+      offer:{quote_id:dialog.quote_id,policy_version:offer.policy_version},
+      interpretation_example:confirmationKey(section,last.text)
+     });
+    }
     const contactFingerprint=hash(JSON.stringify([profile.name,profile.email||'',profile.phone||'']));
     if(decision.ok&&dialog.offer.contact_fingerprint&&dialog.offer.contact_fingerprint!==contactFingerprint){
      await this.ensureProspect(job,profile);dialog.offer.contact_fingerprint=contactFingerprint;this.saveDialog(job.owner,job.conversation_id,dialog);
@@ -399,7 +456,7 @@ class Controller{
     this.catalogCache=null;
     const paymentStatus=booking.payment_status==='paid'?'pagado':'pendiente de validación';
     const receiptStatus=!profile.email?'No tengo un correo asociado, así que no se envió el comprobante.':receiptQueued?.queued?'El comprobante quedó en la cola de envío al correo que compartiste.':'No pude poner el comprobante en la cola de envío; el equipo debe revisarlo desde el panel.';
-    return conclude(`La reserva interna ${booking.reference} quedó registrada y confirmada en el sistema.\n\n${booking.destination}\nSalida: ${booking.departure_date} desde ${booking.origin}.\nTotal: ${money(booking.total_minor,booking.currency)} para ${booking.travelers} viajero(s).\nEstado del pago: ${paymentStatus}. ${receiptStatus}\n\nEl sistema registró la notificación para el equipo de Turismo Tropical. El pago y la emisión con proveedores se gestionan por separado.${dialog.demo||prepared.offers.find(o=>o.departure.id===booking.departure_id)?.demo?' Este plan pertenece al inventario de demostración.':''}\n\n¿Hay algo más en lo que pueda ayudarte con tu viaje?`,{booking});
+    return conclude(`La reserva interna ${booking.reference} quedó registrada y confirmada en el sistema.\n\n${booking.destination}\nSalida: ${booking.departure_date} desde ${booking.origin}.\nTotal: ${money(booking.total_minor,booking.currency)} para ${booking.travelers} viajero(s).\nEstado del pago: ${paymentStatus}. ${receiptStatus}\n\nEl sistema registró la notificación para el equipo de Turismo Tropical. El pago y la emisión con proveedores se gestionan por separado.${dialog.demo||prepared.offers.find(o=>o.departure.id===booking.departure_id)?.demo?' Este plan pertenece al inventario de demostración.':''}\n\n¿Hay algo más en lo que pueda ayudarte con tu viaje?`,{booking,interpretation_example:offer.interpretation_example});
   }
   if(section==='flights')return conclude('Puedo ayudarte a solicitar un vuelo. Las tarifas publicadas aqu\u00ed corresponden a paquetes; un asesor revisar\u00e1 origen, destino, fechas y pasajeros antes de ofrecer un tiquete independiente.',{handoff:true});
   const knowledge=approvedKnowledge(this.store.db.prepare('SELECT data FROM knowledge LIMIT 100').all().map(r=>JSON.parse(r.data))).find(k=>k.section===section&&fold(k.question)===text);if(knowledge)return conclude(knowledge.answer);
@@ -464,6 +521,7 @@ class Controller{
   const policy=selected.policy,fingerprint=hash(JSON.stringify({quote:quoteId,total:quote.data.total_minor,policy:policy.policy_version,date:selected.departure.departure_date,party:count}));
   dialog.demo=selected.demo;dialog.quote_id=quoteId;dialog.pending_booking_id=booking.data.booking_id;dialog.awaiting='acceptance';dialog.commercial.intent='awaiting_acceptance';dialog.commercial.pending_question='acceptance';dialog.commercial.selected={...offerSnapshot(selected),price_minor:quote.data.total_minor,price_kind:'total_quote'};dialog.offer={source:'backend',displayed:false,policy_presented:true,quote_id:quoteId,policy_version:policy.policy_version,total_minor:quote.data.total_minor,currency:quote.data.currency,departure_date:selected.departure.departure_date,return_date:selected.departure.return_date,travelers:count,fingerprint,session_id:this.canonicalSession(job.owner),section,conversation_id:job.conversation_id,shown_at:now(),expires_at:new Date(Math.min(Date.parse(booking.data.hold_expires_at),Date.now()+15*60000)).toISOString()};
   dialog.offer.contact_fingerprint=hash(JSON.stringify([profile.name,profile.email||'',profile.phone||'']));
+  dialog.offer.group_signature=groupSignature(slots);
   this.saveDialog(job.owner,job.conversation_id,dialog);
   this.record(job.owner,'requests',{id:requestId,createdAt:now(),name:profile.name,email:profile.email,phone:profile.phone,destination:selected.trip.name,section,date:selected.departure.departure_date,travelers:count,status:'En gestión',notes:'Cotización preparada por Tropi.',sessionId:this.canonicalSession(job.owner)},quote.data.changes.find(c=>c.entity==='requests')?.version||1,job.id);
   return conclude(`Resumen de la reserva interna:\n\nTitular: ${profile.name}\nDestino y paquete: ${selected.trip.name}\nSalida: ${selected.departure.departure_date} desde ${selected.departure.origin}; regreso ${selected.departure.return_date}.\nDuración: ${selected.trip.days} días y ${selected.trip.nights} noches.\n${slots.adults} adulto(s)${slots.child_ages.length?', menores de '+slots.child_ages.join(', ')+' años':''}.\nAcomodación: ${accommodation==='single'?'individual':'doble/triple'}.\n${selected.demo?'Total de demostración':'Total cotizado'}: ${money(quote.data.total_minor,quote.data.currency)}.\n\nIncluye: ${policy.includes}\nNo incluye: ${policy.excludes}\nCondiciones ${policy.policy_version}: ${policy.payment_terms}\nCambios: ${policy.changes}\nCancelaciones y devoluciones: ${policy.withdrawal_and_refunds}\n\nEl cupo está bloqueado temporalmente hasta ${new Date(booking.data.hold_expires_at).toLocaleTimeString('es-CO',{timeZone:'America/Bogota',hour:'2-digit',minute:'2-digit'})}. ${policy.disclaimer}\n\n¿Confirmas que la información es correcta y aceptas los términos y condiciones para continuar con esta reserva interna? Puedes responder con tus propias palabras.`,{offer:{quote_id:quoteId,policy_version:policy.policy_version}});
@@ -493,9 +551,13 @@ class Controller{
   const reply=this.config().streamChat?{data:{changes:[]}}:this.usesBuffer(job.body.section)?await this.buffer.flush(job.owner,local,[{id:externalId,role:'assistant',text,at:now()}],job.id+'-reply'):await this.api('messages.append',{conversation_id:job.conversation_id,section:job.body.section,messages:[{external_id:externalId,role:'assistant',content:text,sent_at:now()}]},this.op(job.id,'reply'));
   const message={id:externalId,role:'assistant',text,at:now()},messages=new Map((local.messages||[]).map(m=>[m.id,m]));messages.set(message.id,message);
   const remoteVersion=reply.data.changes.find(c=>c.entity==='conversations')?.version||local.serverVersion,version=this.usesBuffer(job.body.section)?Math.max(Number(local.serverVersion||0)+1,remoteVersion):remoteVersion;
-  if(decision.offer){const dialog=this.dialog(job.owner,job.conversation_id);if(dialog.offer){dialog.offer.message_id=externalId;dialog.offer.displayed=true;this.saveDialog(job.owner,job.conversation_id,dialog);}}
+  if(decision.offer){const dialog=this.dialog(job.owner,job.conversation_id);if(dialog.offer){dialog.offer.message_id=externalId;dialog.offer.displayed=true;dialog.offer.interpretation_example=decision.interpretation_example||null;this.saveDialog(job.owner,job.conversation_id,dialog);}}
   const update=this.record(job.owner,'conversations',{...local,messages:[...messages.values()],updatedAt:message.at,status:decision.handoff?'En atención':'Pendiente'},version,job.id);
   if(decision.booking){const booking=decision.booking,detail={committed:true,source:'backend',booking,conversation_id:job.conversation_id,section:job.body.section},dedupe='booking.confirmed:'+booking.id+':'+booking.version;if(this.store.emit(job.owner,'booking.confirmed',detail,dedupe))this.onEvent(job.owner,'booking.confirmed',detail);this.notifyOwners('booking.confirmed',detail,dedupe);}
+  if(decision.booking&&decision.interpretation_example){
+   this.store.db.prepare('INSERT OR REPLACE INTO booking_intent_examples VALUES (?,?)').run(decision.interpretation_example,Date.now());
+   this.store.db.exec('DELETE FROM booking_intent_examples WHERE id IN (SELECT id FROM booking_intent_examples ORDER BY learned_at DESC LIMIT -1 OFFSET 500)');
+  }
   const result={ok:true,data:{committed:true,updates:[update],...(decision.booking?{booking:decision.booking}:{})}};this.store.finishJob(job.id,result);return result;
  }
 }

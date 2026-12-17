@@ -21,5 +21,19 @@ const {createServer}=require('../server.cjs');
    await page.close();
   }
   console.log('PASS Agency logo and title are loaded, visible and light against the mobile drawer at 320, 390 and 760px, without overflow or broken navigation.');
+  for(const width of [1024,1440]){
+   const page=await browser.newPage({viewport:{width,height:900},reducedMotion:'reduce'});
+   await page.goto('http://127.0.0.1:'+server.address().port+'/?demo=1');
+   const sidebar=page.locator('#travelSidebar .site-header');
+   for(const selector of ['.brand-name','.top-nav button[data-action="how"]','.top-nav button[data-action="my-requests"]','.admin-link']){
+    const item=sidebar.locator(selector);
+    assert(await item.isVisible());
+    assert.equal(await item.evaluate(el=>getComputedStyle(el).color),'rgb(245, 252, 255)');
+   }
+   assert.equal(await sidebar.locator('.brand-tagline').evaluate(el=>getComputedStyle(el).color),'rgb(212, 234, 245)');
+   assert.equal(await sidebar.locator('#requestCount').evaluate(el=>getComputedStyle(el).color),'rgb(19, 60, 82)');
+   await page.close();
+  }
+  console.log('PASS Desktop agency identity, navigation links and request counter use high-contrast colors.');
  }finally{await browser.close();await new Promise(resolve=>server.close(resolve));}
 })().catch(error=>{console.error(error);process.exitCode=1;});

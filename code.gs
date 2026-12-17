@@ -3071,7 +3071,7 @@ function ttCreateBooking_(ctx, p) {
   };
 }
 function ttConfirmBooking_(ctx, p) {
-  ttKeys_(p, ['booking_id', 'expected_version', 'acceptance', 'supplier_id', 'provider_reference', 'passenger_names']);
+  ttKeys_(p, ['booking_id', 'expected_version', 'acceptance', 'supplier_id', 'provider_reference', 'passenger_names', 'contact']);
   let b = ctx.tx.require('bookings', ttId_(p.booking_id, 'booking_id', true));
   if (b.status !== 'pending')
     ttFail_('INVALID_TRANSITION', 'Solo una pre-reserva pendiente puede confirmarse.', 409, false);
@@ -3139,6 +3139,7 @@ function ttConfirmBooking_(ctx, p) {
     fields.provider_reference = ttString_(p.provider_reference, 'provider_reference', 0, 150, false);
   // The owner explicitly chose acceptance + our inventory, not a deposit or supplier locator.
   let customer = b.customer_id ? ctx.tx.require('customers', b.customer_id) : null;
+  let receiptEmail = '';
   if (b.prospect_id) {
     const prospect = ctx.tx.require('prospects', b.prospect_id);
     if (!prospect.name || (!prospect.email_key && !prospect.phone_key && !prospect.document_key))
@@ -3148,6 +3149,18 @@ function ttConfirmBooking_(ctx, p) {
         400,
         false,
       );
+    if (/^web-[a-f0-9]{36}$/.test(prospect.session_id || '') || p.contact !== undefined) {
+      receiptEmail = ttEmail_(prospect.email);
+      const phone = ttPhone_(prospect.phone);
+      if (!receiptEmail || !phone || /[,;<>]/.test(receiptEmail))
+        ttFail_('BOOKING_CONTACT_REQUIRED', 'Falta un correo válido y un teléfono del titular para confirmar.', 400, false);
+      if (p.contact !== undefined) {
+        ttAssertPlain_(p.contact,'contact');
+        ttKeys_(p.contact, ['email', 'phone']);
+        if (receiptEmail !== ttEmail_(p.contact.email) || phone !== ttPhone_(p.contact.phone))
+          ttFail_('BOOKING_CONTACT_CHANGED', 'El contacto del titular cambió antes de confirmar.', 409, false);
+      }
+    }
     const identity = ttIdentity_(ctx.tx, 'customers', prospect);
     if (customer && identity && customer.id !== identity.id)
       ttFail_('IDENTITY_CONFLICT', 'El titular coincide con otro cliente.', 409, false);
@@ -3257,6 +3270,7 @@ function ttConfirmBooking_(ctx, p) {
     total_minor: row.total_minor,
     currency: row.currency,
     confirmed_with: 'traveler_acceptance_and_inventory',
+    ...(receiptEmail ? { receipt_email: receiptEmail } : {}),
     inventory: inventory,
     external_supplier_booking_created: false,
   };
@@ -4240,12 +4254,22 @@ function ttMail_(ctx,p) {
     button='Crear nueva contraseña';
     footer='Si no solicitaste este cambio, ignora el correo. Tu contraseña seguirá igual. No compartas este enlace.';
   } else {
-    ttKeys_(p,['booking_id']);
+    ttKeys_(p,['booking_id','confirmation_id']);
     const b=ctx.tx.require('bookings',ttId_(p.booking_id,'booking_id',true));
     if(b.status!=='confirmed')ttFail_('NOT_CONFIRMED','La reserva no está confirmada.',409,false);
     const customer=ctx.tx.require('customers',b.customer_id);
-    const prospect=b.prospect_id && ctx.tx.get('prospects',b.prospect_id);
-    to=ttEmail_((prospect && prospect.email) || customer.email);
+    if (p.confirmation_id) {
+      const confirmation=ctx.repo.get('operations',ttId_(p.confirmation_id,'confirmation_id',true));
+      if (!confirmation || confirmation.state!=='committed' || confirmation.action!=='bookings.confirm')
+        ttFail_('INVALID_CONFIRMATION','Falta la confirmación original para enviar el comprobante.',409,false);
+      const confirmed=JSON.parse(confirmation.result_json);
+      if (confirmed.booking_id!==b.id || !confirmed.receipt_email)
+        ttFail_('INVALID_CONFIRMATION','El comprobante no coincide con la confirmación.',409,false);
+      to=ttEmail_(confirmed.receipt_email);
+    } else {
+      const prospect=b.prospect_id && ctx.tx.get('prospects',b.prospect_id);
+      to=ttEmail_((prospect && prospect.email) || customer.email);
+    }
     const name=String(customer.name || '').split(/\s+/)[0];
     title=(name?'¡Gracias, '+name+'!':'¡Gracias por elegirnos!');
     subject='Tu reserva en Turismo Tropical · '+b.reference;

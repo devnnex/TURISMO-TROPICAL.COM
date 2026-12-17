@@ -10,7 +10,7 @@ const {Store}=require('../integration/store.cjs');const {Controller}=require('..
   async function say(text,planner=null){const id='test-job-'+(++sequence);await c.append(owner,conversation,'national',[{external_id:'message-test-'+sequence,role:'user',content:text,sent_at:new Date().toISOString()}],id+'-input');const job=store.addJob(id,owner,conversation,{section:'national',createdAt:new Date().toISOString()});await c.prepare(job);let result;try{result=await c.complete(job,planner);}catch(e){if(e.code!=='BACKEND_UNREACHABLE')throw e;await new Promise(r=>setTimeout(r,5));result=await c.complete(job,planner);}assert.equal(result.ok,true);return result.data.updates[0].record.messages.at(-1).text;}
   assert((await say('Quiero viajar a Cartagena')).includes('Cuántos adultos'));
   assert((await say('Somos 2 adultos y no hay menores')).includes('nombre'));
-  assert((await say('Me llamo Ana Ejemplo, mi correo es ana-test@example.com')).includes('Autorizas'));
+  assert((await say('Me llamo Ana Ejemplo, mi correo es ana-test@example.com, +573001002003')).includes('Autorizas'));
   assert.match(await say('Sí autorizo'), /nombres completos/);
   const quote=await say('Ana Ejemplo, Luz Prueba');assert(quote.includes('Titular: Ana Ejemplo'));assert(quote.includes('Total de demostración'));assert.equal(rt.records('customers').length,0);
   const leads = events.filter(event => event.type === 'request.created');
@@ -20,7 +20,7 @@ const {Store}=require('../integration/store.cjs');const {Controller}=require('..
   assert(!store.events({role:'client',id:owner}).some(event => event.type === 'request.created'));
   const d=c.dialog(owner,conversation);assert(d.offer?.displayed);assert(d.offer.message_id);
   const prepared=store.get('prepared:test-job-3');assert(!JSON.stringify(prepared.body).includes('ana-test@example.com'),'Email must not be sent to model');
-  loseAssistantResponse=true;const confirmed=await say('Acepto las condiciones y confirmo la reserva');assert(confirmed.includes('quedó registrada y confirmada'),confirmed);assert(confirmed.includes('cola de envío al correo'));assert.equal(lostResponses,1);assert.equal(rt.records('customers').length,1);assert.equal(rt.records('bookings').filter(b=>b.status==='confirmed').length,1);
+  loseAssistantResponse=true;const confirmed=await say('Acepto las condiciones y confirmo la reserva');assert(confirmed.includes('quedó registrada y confirmada'),confirmed);assert(confirmed.includes('comprobante al correo que confirmaste'));assert.equal(lostResponses,1);assert.equal(rt.records('customers').length,1);assert.equal(rt.records('bookings').filter(b=>b.status==='confirmed').length,1);
   assert.equal(events.filter(e=>e.type==='booking.confirmed'&&e.owner===owner).length,1);assert.equal(events.filter(e=>e.type==='booking.confirmed'&&e.owner==='__owners__').length,1);
   await say('Sí');assert.equal(rt.records('bookings').filter(b=>b.status==='confirmed').length,1);assert.equal(events.filter(e=>e.type==='booking.confirmed'&&e.owner===owner).length,1);
   assert.throws(()=>c.assertConversation('different-session',conversation),e=>e.code==='FORBIDDEN');
@@ -55,10 +55,10 @@ const {Store}=require('../integration/store.cjs');const {Controller}=require('..
   assert((await sayCommercial('Sí, me interesa el primero')).includes(alternative.destination));assert.equal(c.dialog(commercialOwner,commercialConversation).selected_departure,alternative.departure_id);
   assert((await sayCommercial('Sí, perfecto')).includes('¿Cuántos adultos viajan?'));assert.equal(c.dialog(commercialOwner,commercialConversation).selected_departure,alternative.departure_id);
   assert((await sayCommercial('Listo, quiero reservar para cuatro personas')).includes('Tengo anotados 4 viajeros'));assert.equal(c.dialog(commercialOwner,commercialConversation).slots.party_total,4);
-  assert((await sayCommercial('Somos cuatro adultos y no hay menores. Me llamo Ana Prueba, mi correo es ana-prueba@example.com')).includes('¿Autorizas'));
+  assert((await sayCommercial('Somos cuatro adultos y no hay menores. Me llamo Ana Prueba, mi correo es ana-prueba@example.com, +573001002004')).includes('¿Autorizas'));
   assert.match(await sayCommercial('Sí autorizo'), /nombres completos/);
   const summary=await sayCommercial('Ana Prueba, Luz Prueba, Eva Prueba, Sol Prueba');assert(summary.includes('Titular: Ana Prueba'));assert(summary.includes(alternative.destination));assert(summary.includes('4 adulto(s)'));
-  const finalReply=await sayCommercial('Acepto las condiciones y confirmo la reserva');assert(finalReply.includes('quedó registrada y confirmada'));assert(finalReply.includes('cola de envío al correo'));
+  const finalReply=await sayCommercial('Acepto las condiciones y confirmo la reserva');assert(finalReply.includes('quedó registrada y confirmada'));assert(finalReply.includes('comprobante al correo que confirmaste'));
   const fourTravelerBooking=rt.records('bookings').find(b=>b.status==='confirmed'&&b.travelers===4);assert(fourTravelerBooking);assert.equal(fourTravelerBooking.departure_id,alternative.departure_id);assert.equal(store.record(commercialOwner,'bookings',fourTravelerBooking.id).status,'confirmed');assert(events.some(e=>e.type==='booking.confirmed'&&e.owner==='__owners__'&&e.data.committed===true));assert.equal(c.dialog(commercialOwner,commercialConversation).commercial.intent,'completed');
   assert.equal(planAdvice({id:'exit-check',owner:commercialOwner,conversation_id:commercialConversation,body:{section:'national',user_message_id:'commercial-message-'+sequence}},c),null);
   console.log('PASS Continuity I–N: soft decline stays open, second package remains bound, known data is reused, explicit acceptance confirms a four-traveler booking and notifies the admin record.');

@@ -48,12 +48,17 @@
 .travel-sidebar .site-header,.travel-page.has-chat-messages .travel-sidebar .site-header {
  display:flex;flex-direction:column;align-items:flex-start;gap:16px;height:auto;padding:16px 0;margin-bottom:18px;
 }
-.travel-sidebar .brand-name,.travel-sidebar .brand-tagline,.travel-sidebar .top-nav button,.travel-sidebar .admin-link {color:#12455a;}
 .travel-sidebar .top-nav {display:flex;flex-wrap:wrap;gap:12px;}
 .travel-sidebar .top-nav button {display:inline-flex;}
 .travel-sidebar .site-footer {display:flex;flex-wrap:wrap;gap:8px;min-height:0;padding:12px 0;color:#385464;}
 .travel-sidebar .site-footer button {color:inherit;}
 .travel-sidebar .footer-center {display:none;}
+@media(min-width:761px) {
+ .travel-page .travel-sidebar .brand-name {color:#f5fcff;}
+ .travel-page .travel-sidebar .brand-tagline {color:#d4eaf5;font-size:11px;letter-spacing:.08em;}
+ .travel-page .travel-sidebar .top-nav button,.travel-page .travel-sidebar .admin-link {color:#f5fcff;}
+ .travel-page .travel-sidebar .top-nav .tiny-count {background:#d7edf8;color:#133c52;}
+}
 @media(max-width:760px) {
  .travel-page .travel-sidebar .site-header {flex-shrink:0;padding-top:max(16px,env(safe-area-inset-top));}
  .travel-page .travel-sidebar .brand {color:#f5fcff;max-width:100%;}

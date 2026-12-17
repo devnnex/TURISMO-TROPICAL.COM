@@ -24,7 +24,7 @@ const {createRuntime}=require('./apps-script-mock.cjs');const {Store}=require('.
   queueStore.addJob('busy-a','owner-a','conv-a',{section:'inspiration'});queueStore.runJob('busy-a');
   queueStore.addJob('next-a','owner-a','conv-a',{section:'inspiration'});queueStore.addJob('first-b','owner-b','conv-b',{section:'inspiration'});queueStore.addJob('first-c','owner-c','conv-c',{section:'inspiration'});
   const fairBatch=queueStore.pendingJobs(2,['owner-a']);assert.deepEqual(fairBatch.map(job=>job.owner),['owner-b','owner-c']);assert.equal(queueStore.runJob(fairBatch[0].id),true);assert.equal(queueStore.runJob(fairBatch[0].id),false);queueStore.close();
-  let truncateAdvice=false;let gateway;gateway=createGateway({root,backendCall:(a,p,id,role)=>{runtime.state.clock=Date.now();return runtime.post(a,p,{id,role});},fetchWorkflow:async(url,options)=>{const job=gateway.store.ticket(JSON.parse(options.body).ticket);if(url.endsWith('turismo-tropical-stream-v1')){
+  let truncateAdvice=false,bookingMailReady=false;let gateway;gateway=createGateway({root,backendCall:(a,p,id,role)=>{runtime.state.clock=Date.now();if(a==='mail.booking'&&!bookingMailReady)return {ok:false,error:{code:'MAIL_QUOTA',retryable:true}};return runtime.post(a,p,{id,role});},fetchWorkflow:async(url,options)=>{const job=gateway.store.ticket(JSON.parse(options.body).ticket);if(url.endsWith('turismo-tropical-stream-v1')){
      if(!job){
       const response=await fetch(base+'/internal/agent/advice',{method:'POST',body:options.body});
       assert(response.ok);
@@ -164,7 +164,14 @@ const {createRuntime}=require('./apps-script-mock.cjs');const {Store}=require('.
    window.officeAnnouncements=[];
   });
   async function say(text,expected){await page.locator('#chatInput').fill(text);await page.locator('#chatForm').evaluate(f=>f.requestSubmit());try{await page.waitForFunction(t=>document.querySelector('#messages').textContent.includes(t),expected,{timeout:15000});}catch(e){console.error('EXPECTED',expected,'UI',await page.locator('#messages').textContent(),'JOBS',gateway.store.db.prepare('SELECT id,status,error FROM jobs').all(),'SYNC',await page.evaluate(()=>TT.sync.getStatus()));throw e;}await page.waitForFunction(()=>document.querySelector('#typingIndicator').hidden);}
-  await say('Quiero viajar a Cartagena','Cuántos adultos');await say('Somos dos adultos y sin menores','nombre');await say('Me llamo Ana Ejemplo, mi correo es ana-gateway@example.com','Autorizas');await say('Sí autorizo','nombres completos');await say('Ana Ejemplo, Luz Prueba','Total de demostración');
+  await say('Quiero viajar a Cartagena','Cuántos adultos');await say('Somos dos adultos y sin menores','nombre');
+  await say('Ana Ejemplo','correo electrónico para el comprobante y tu número de teléfono');
+  await say('Ana Ejemplo, Luz Prueba','correo electrónico para el comprobante y tu número de teléfono');
+  assert.equal(runtime.records('bookings').length,0);
+  await say('ana-gateway@example.com','número de teléfono con indicativo de país');
+  assert.equal(runtime.records('bookings').length,0);
+  await say('+573001234567','Autorizas');await say('Sí autorizo','nombres completos');await say('Ana Ejemplo, Luz Prueba','Total de demostración');
+  assert.match(await page.locator('.assistant .message-bubble').last().textContent(),/Correo: ana-gateway@example.com.*Teléfono: \+573001234567/s);
   await admin.waitForFunction(()=>window.bookingSoundNotes===9);
   assert.equal(await admin.locator('a[href="#requests"] .attention').textContent(),'1');
   assert.equal(runtime.records('customers').length,0);await say('Me interesa','aceptes su resumen');assert.equal(runtime.records('bookings').filter(b=>b.status==='confirmed').length,0);
@@ -187,9 +194,18 @@ const {createRuntime}=require('./apps-script-mock.cjs');const {Store}=require('.
   assert((await admin.locator('.trip-summary').first().textContent()).includes('Cartagena'));
   const cid=await page.evaluate(()=>TurismoTropicalChat.getContext().conversation_id);const outsider=await browser.newContext();await outsider.request.get(base+'/api/session');const stolen=await outsider.request.post(base+'/api/gateway',{data:{protocol:'tt-gateway-v1',action:'sync.push',request_id:'stolen-conversation-001',payload:{intent:{type:'chat.reply.request',conversation_id:cid,section:'national'}}}});assert.equal(stolen.status(),403);await outsider.close();
   assert.equal(runtime.records('customers').length,1);assert.deepEqual(errors,[]);console.log('PASS Browser chat → actual backend mock → accepted booking → owner live update → success UI; other client isolated');
-  await new Promise(resolve=>setTimeout(resolve,1650));
+  const booked=runtime.records('bookings')[0],lookupProspect=()=>runtime.records('prospects').find(row=>row.id===booked.prospect_id);
+  const changeEmail=email=>runtime.post('prospects.upsert',{id:booked.prospect_id,email,expected_version:lookupProspect().version},{role:'admin'});
+  assert.equal(runtime.records('customers')[0].phone,'+573001234567');
+  assert.equal(changeEmail('correo-posterior@example.com').ok,true);
+  bookingMailReady=true;
+  gateway.store.db.prepare('UPDATE booking_mail SET next_run=0 WHERE id=?').run(booked.id);
+  for(let retry=0;retry<20&&!deliveries.length;retry++)await new Promise(resolve=>setTimeout(resolve,150));
   assert.equal(deliveries.length,1);
   assert.equal(deliveries[0].to,'ana-gateway@example.com');
+  assert.equal(gateway.store.db.prepare('SELECT sent FROM booking_mail WHERE id=?').get(booked.id).sent,1);
+  assert.equal(changeEmail('ana-gateway@example.com').ok,true);
+  console.log('PASS The booking waits for both contacts and sends its receipt to the email captured at confirmation, even after the prospect changes');
   const reference=runtime.records('bookings')[0].reference;
   assert(deliveries[0].htmlBody.includes(reference));
   await say(`Quiero cancelar mi reserva ${reference}`,'la gestión aún no se ha realizado');

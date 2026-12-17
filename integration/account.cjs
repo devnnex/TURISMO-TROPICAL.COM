@@ -14,7 +14,9 @@ function reject(code,message,status=400) {throw Object.assign(Error(message),{co
 
 function createAccount({store,config,backendCall}) {
   const db=store.db;
-  db.exec('CREATE TABLE IF NOT EXISTS booking_mail(id TEXT PRIMARY KEY, attempts INTEGER DEFAULT 0, next_run INTEGER DEFAULT 0, sent INTEGER DEFAULT 0)');
+  db.exec('CREATE TABLE IF NOT EXISTS booking_mail(id TEXT PRIMARY KEY, attempts INTEGER DEFAULT 0, next_run INTEGER DEFAULT 0, sent INTEGER DEFAULT 0, confirmation_id TEXT)');
+  if(!db.prepare('PRAGMA table_info(booking_mail)').all().some(column=>column.name==='confirmation_id'))
+    db.exec('ALTER TABLE booking_mail ADD COLUMN confirmation_id TEXT');
   const address=()=>store.get('admin:email') || email(config().adminEmail);
   const setupRequired=()=>store.get('admin:setup-required')===true;
   const username=()=>store.get('admin:username') || config().adminUser || 'admin';
@@ -163,19 +165,19 @@ function createAccount({store,config,backendCall}) {
     } finally {hashing=false;}
     return {changed:true,username:username()};
   }
-  function queue(booking) {
+  function queue(booking,confirmationId) {
     if(booking.status!=='confirmed')return {queued:false,status:'not_confirmed'};
-    db.prepare('INSERT OR IGNORE INTO booking_mail(id) VALUES(?)').run(booking.id);
+    db.prepare('INSERT OR IGNORE INTO booking_mail(id,confirmation_id) VALUES(?,?)').run(booking.id,confirmationId||null);
     const row=db.prepare('SELECT sent FROM booking_mail WHERE id=?').get(booking.id);
     return {queued:true,sent:row?.sent===1};
   }
   async function flush() {
     if(delivering)return;
-    const row=db.prepare('SELECT id,attempts FROM booking_mail WHERE sent=0 AND next_run<=? ORDER BY next_run LIMIT 1').get(Date.now());
+    const row=db.prepare('SELECT id,attempts,confirmation_id FROM booking_mail WHERE sent=0 AND next_run<=? ORDER BY next_run LIMIT 1').get(Date.now());
     if(!row)return;
     delivering=true;
     try {
-      await mail('mail.booking',{booking_id:row.id},'receipt-'+hash(row.id).slice(0,40));
+      await mail('mail.booking',{booking_id:row.id,...(row.confirmation_id?{confirmation_id:row.confirmation_id}:{})},'receipt-'+hash(row.id).slice(0,40));
       db.prepare('UPDATE booking_mail SET sent=1 WHERE id=?').run(row.id);
     } catch {
       db.prepare('UPDATE booking_mail SET attempts=attempts+1,next_run=? WHERE id=?')

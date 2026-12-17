@@ -237,6 +237,11 @@ try {
       policy_version: 'DEMO-2027-01',
     },
   };
+  fail('bookings.confirm', {
+    ...confirmationPayload,
+    contact: { email: 'VIAJERA@example.com', phone: '+573001234567' },
+  }, 'BOOKING_CONTACT_REQUIRED');
+  assert.equal(get('bookings', 'booking-one').status, 'pending');
   const confirmed = success('bookings.confirm', confirmationPayload, { id: 'confirm-stable-0001' });
   assert.equal(confirmed.status, 'confirmed');
   assert.equal(confirmed.external_supplier_booking_created, false);

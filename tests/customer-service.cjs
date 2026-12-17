@@ -64,6 +64,7 @@ const {createRuntime} = require('./apps-script-mock.cjs');
     assert.match(await traveler.say('De nada'),/a nombre de quién/i);
     assert.equal(controller.profile(traveler.owner).name,undefined);
     assert((await traveler.say('Ana Servicio')).includes('correo'));
+    assert((await traveler.say('+573001002003')).includes('¿A qué correo'));
     assert((await traveler.say('ana-service@example.com')).includes('¿Autorizas'));
 
     const inclusions=await traveler.say('¿Qué incluye este plan?');

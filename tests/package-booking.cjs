@@ -212,11 +212,11 @@ async function run() {
     assert.equal(runtime.post('catalog.upsert',{
       entity:'departures',record:{id:lastSeats.id,capacity:4},expected_version:lastSeats.version,
     },{role:'admin'}).ok,true);
-    const contenders=await Promise.all(['alba','lucia'].map(async name=>{
+    const contenders=await Promise.all(['alba','lucia'].map(async (name,index)=>{
       const guest=await traveler(name);
       await guest.say('Quiero viajar a Santa Marta');
       await guest.say('4 adultos sin menores');
-      await guest.say(`${name} Prueba, ${name}-qa@example.test`);
+      await guest.say(`${name} Prueba, ${name}-qa@example.test, +57300123456${index}`);
       await guest.say('Sí, autorizo');
       assert.match(await guest.say('Sol Prueba, Ana Prueba, Eva Prueba, Paz Prueba'),/resumen de la reserva/i);
       return guest;

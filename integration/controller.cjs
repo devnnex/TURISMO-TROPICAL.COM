@@ -8,7 +8,7 @@ const {proposeDiscovery,mentionsPartySize,extractDiscovery}=require('./travel-di
 const {ConversationBuffer}=require('./conversation-buffer.cjs');
 const {catalogTurn,classifyCommercialReply,commercialState,matchesDuration,offerSnapshot,selectedOfferIndex}=require('./commercial-continuity.cjs');
 const {contextualAnswer,conversationContext,isBareName,numberText}=require('./conversation-context.cjs');
-const {acceptanceIntent,contactDetails,normalizeCustomerText}=require('./customer-details.cjs');
+const {acceptanceIntent,contactDetails,e164,normalizeCustomerText}=require('./customer-details.cjs');
 const fold=normalizeCustomerText;
 const hash=s=>crypto.createHash('sha256').update(String(s)).digest('hex');
 const groupSignature = slots => JSON.stringify([slots.adults ?? null, slots.child_ages || [], slots.days ?? null, slots.accommodation ?? null]);
@@ -52,6 +52,13 @@ function passengerNames(text) {
  const names=String(text).split(/[,;\n]+/).map(name=>name.trim()).filter(Boolean);
  return names.every(name=>name.length>=3&&name.length<=150&&/^[\p{L}\p{M}][\p{L}\p{M}'’ .-]*$/u.test(name)&&/\s/.test(name)&&!/^no |^(?:si|ok|listo|vale|gracias|todos|hola)\b/i.test(fold(name))) ? names : [];
 }
+function missingContact({email,phone}) {
+ if(!email&&!e164(phone))return '¿Me compartes tu correo electrónico para el comprobante y tu número de teléfono con indicativo de país?';
+ if(!email)return '¿A qué correo electrónico debemos enviar el comprobante de la reserva?';
+ if(!e164(phone))return '¿Cuál es tu número de teléfono con indicativo de país para contactarte sobre la reserva?';
+ return '';
+}
+const contactLines=({email,phone})=>`Correo: ${email}\nTeléfono: ${phone}`;
 class GatewayError extends Error{constructor(code,message,retryable=false,status=400){super(message);Object.assign(this,{code,retryable,status});}}
 class Controller{
  constructor({store,config,onEvent=()=>{},backendCall,queueReceipt=()=>{}}){this.queueReceipt=queueReceipt;this.store=store;this.config=config;this.onEvent=onEvent;this.backendCall=backendCall;this.catalog=createCatalogCache({store,api:(...args)=>this.api(...args)});this.bufferLegacy=new Map();this.buffer=new ConversationBuffer({store,api:(...args)=>this.api(...args),canonicalSession:owner=>this.canonicalSession(owner)});}
@@ -408,6 +415,11 @@ class Controller{
   if(!dialog.offer&&!dialog.booking_id&&/\b(?:reservar|reserva|apartar|separar)\b/.test(text)&&dialog.commercial.selected){dialog.commercial.active=true;dialog.commercial.intent='reserving';}
   dialog.slots=slots;
   const conclude=(message,extra={})=>({message:message?.trim() || '¿Qué destino te interesa y desde dónde viajarías?',...extra});
+  const askForContact=question=>{
+   dialog.awaiting='contact';dialog.commercial.pending_question='contact';
+   this.saveDialog(job.owner,job.conversation_id,dialog);
+   return conclude(question);
+  };
   if(dialog.contact_review){
    const review=dialog.contact_review;
    if(review.rejected||review.items.some(item=>!item.suggested)){
@@ -492,6 +504,17 @@ class Controller{
     }
     if(!decision.ok&&meaning.kind==='negative')return conclude('Entendido. La reserva no se confirmará. ¿Qué duda o condición del plan quieres revisar?');
     if(!decision.ok&&meaning.kind==='conditional'){dialog.offer_invalidated=true;this.saveDialog(job.owner,job.conversation_id,dialog);return conclude('Recibí la condición que planteas. El equipo debe revisarla y presentar la propuesta ajustada antes de confirmar la reserva.',{handoff:true});}
+    const contactQuestion=missingContact(profile);
+    if(contactQuestion)return askForContact(contactQuestion);
+    const contactFingerprint=hash(JSON.stringify([profile.name,profile.email,profile.phone]));
+    if(dialog.awaiting==='contact'||(offer.contact_fingerprint&&offer.contact_fingerprint!==contactFingerprint)){
+     await this.ensureProspect(job,profile);
+     offer.contact_fingerprint=contactFingerprint;
+     dialog.awaiting='acceptance';dialog.commercial.pending_question='acceptance';
+     this.saveDialog(job.owner,job.conversation_id,dialog);
+     const recap=summary.replace(/^(?:Correo|Teléfono):[^\n]*\n/gm,'').replace(/^Titular:[^\n]*/m,()=>`Titular: ${profile.name}\n${contactLines(profile)}`);
+     return conclude('Actualicé el contacto que indicaste.\n\n'+(recap||contactLines(profile))+'\n\n¿Confirmas los datos y aceptas las condiciones de la reserva?',{offer:{quote_id:dialog.quote_id,policy_version:offer.policy_version}});
+    }
     if (!decision.ok && meaning.kind==='unclear' &&
         (prepared.learned_confirmation || plan?.acceptance_candidate==='explicit') &&
         lastAssistant?.id===offer.message_id && Date.parse(offer.expires_at)>Date.now()) {
@@ -500,26 +523,22 @@ class Controller{
       interpretation_example:confirmationKey(section,last.text)
      });
     }
-    const contactFingerprint=hash(JSON.stringify([profile.name,profile.email||'',profile.phone||'']));
-    if(decision.ok&&dialog.offer.contact_fingerprint&&dialog.offer.contact_fingerprint!==contactFingerprint){
-     await this.ensureProspect(job,profile);dialog.offer.contact_fingerprint=contactFingerprint;this.saveDialog(job.owner,job.conversation_id,dialog);
-     return conclude('Actualicé el contacto que indicaste.\n\n'+summary.replace(/Titular:[^\n]*/,()=>`Titular: ${profile.name}`)+`\nCorreo: ${profile.email||'no proporcionado'}\nTeléfono: ${profile.phone||'no proporcionado'}\n\n¿Confirmas que estos datos son correctos y aceptas las condiciones de la reserva?`,{offer:{quote_id:dialog.quote_id,policy_version:dialog.offer.policy_version}});
-    }
     if(!decision.ok){if(['select','reserve','reject'].includes(commercialAction?.type)||/cambi|mejor|otro|somos|adulto|nino|fecha|precio|total|viajer/.test(text)){dialog.offer_invalidated=true;this.saveDialog(job.owner,job.conversation_id,dialog);return conclude('Vamos a revisar ese cambio antes de confirmar. El resumen anterior no queda aceptado con modificaciones; un asesor debe liberar o ajustar la pre-reserva para preparar las nuevas condiciones.',{handoff:true});}const summary=(this.assertConversation(job.owner,job.conversation_id).messages||[]).find(m=>m.id===dialog.offer.message_id)?.text||'';return conclude('Para registrar este plan necesito que aceptes su resumen y condiciones vigentes. Si tienes dudas, las revisamos antes.\n\n'+summary,{offer:{quote_id:dialog.quote_id,policy_version:dialog.offer.policy_version}});}
     const b=await this.read('bookings',dialog.pending_booking_id,job.id);
+    const confirmationId=this.op(job.id,'confirm');
     const result=await this.api('bookings.confirm',{booking_id:b.id,expected_version:Number(offer.booking_version??b.version),acceptance:decision.acceptance,
-     ...(offer.passenger_names?{passenger_names:offer.passenger_names}:{})},this.op(job.id,'confirm'));
-    const receipt=bookingReceipt(result,{backend_authenticated:true,section,conversation_id:job.conversation_id,booking_id:b.id,request_id:this.op(job.id,'confirm')});if(!receipt.ok)throw new GatewayError('INVALID_BOOKING_RECEIPT','No recibimos una confirmación verificable. Tu reserva necesita revisión.',true,503);
+     contact:{email:profile.email,phone:profile.phone},...(offer.passenger_names?{passenger_names:offer.passenger_names}:{})},confirmationId);
+    const receipt=bookingReceipt(result,{backend_authenticated:true,section,conversation_id:job.conversation_id,booking_id:b.id,request_id:confirmationId});if(!receipt.ok)throw new GatewayError('INVALID_BOOKING_RECEIPT','No recibimos una confirmación verificable. Tu reserva necesita revisión.',true,503);
     this.catalog.updateInventory(b.departure_id,result.data.inventory);
     const version=result.data.changes.find(c=>c.entity==='bookings'&&c.id===b.id).version;
     const booking={...b,id:b.id,reference:result.data.reference,status:'confirmed',confirmed_at:result.data.inventory?.checked_at||now(),version,customer_id:result.data.customer_id,section,conversation_id:job.conversation_id};
     dialog.booking_id=b.id;dialog.booking_reference=booking.reference;dialog.offer=null;dialog.awaiting=null;dialog.pending_booking_id=null;dialog.commercial.active=false;dialog.commercial.intent='completed';dialog.commercial.pending_question=null;dialog.commercial.booking_status='confirmed';dialog.commercial.payment_status=booking.payment_status||'unpaid';
-    this.record(job.owner,'bookings',booking,version,job.id);let receiptQueued=null;if(profile.email){try{receiptQueued=this.queueReceipt(booking);}catch{receiptQueued={queued:false,status:'queue_error'};}}dialog.commercial.receipt_status=receiptQueued?.queued?'queued':profile.email?'queue_error':'no_email';this.record(job.owner,'customers',{id:booking.customer_id,name:profile.name,email:profile.email,phone:profile.phone,city:profile.city||''},result.data.changes.find(c=>c.entity==='customers'&&c.id===booking.customer_id)?.version||1,job.id);
-    if(b.request_id){const request=this.store.record(job.owner,'requests',b.request_id);if(request)this.record(job.owner,'requests',{...request,status:'Confirmada',bookingId:b.id,reference:booking.reference},result.data.changes.find(c=>c.entity==='requests'&&c.id===b.request_id)?.version||request.serverVersion+1,job.id);}
+    this.record(job.owner,'bookings',booking,version,job.id);let receiptQueued;try{receiptQueued=this.queueReceipt(booking,result.data.receipt_email?confirmationId:undefined);}catch{}dialog.commercial.receipt_status=receiptQueued?.queued?'queued':'queue_error';this.record(job.owner,'customers',{id:booking.customer_id,name:profile.name,email:profile.email,phone:profile.phone,city:profile.city||''},result.data.changes.find(c=>c.entity==='customers'&&c.id===booking.customer_id)?.version||1,job.id);
+    if(b.request_id){const request=this.store.record(job.owner,'requests',b.request_id);if(request)this.record(job.owner,'requests',{...request,name:profile.name,email:profile.email,phone:profile.phone,status:'Confirmada',bookingId:b.id,reference:booking.reference},result.data.changes.find(c=>c.entity==='requests'&&c.id===b.request_id)?.version||request.serverVersion+1,job.id);}
     this.publishBooking(job,booking);
     this.saveDialog(job.owner,job.conversation_id,dialog);
     const paymentStatus=booking.payment_status==='paid'?'pagado':'pendiente de validación';
-    const receiptStatus=!profile.email?'No tengo un correo asociado, así que no se envió el comprobante.':receiptQueued?.queued?'El comprobante quedó en la cola de envío al correo que compartiste.':'No pude poner el comprobante en la cola de envío; el equipo debe revisarlo desde el panel.';
+    const receiptStatus=receiptQueued?.queued?'Enviaremos el comprobante al correo que confirmaste.':'El equipo puede ayudarte con el envío del comprobante.';
     return conclude(`La reserva interna ${booking.reference} quedó registrada y confirmada en el sistema.\n\n${booking.destination}\nSalida: ${departureLabel(booking)}.\nTotal: **${money(booking.total_minor,booking.currency)}** para ${booking.travelers} viajero(s).\nEstado del pago: ${paymentStatus}. ${receiptStatus}\n\nEl sistema registró la notificación para el equipo de Turismo Tropical. El pago y la emisión con proveedores se gestionan por separado.${dialog.demo||prepared.offers.find(o=>o.departure.id===booking.departure_id)?.demo?' Este plan pertenece al inventario de demostración.':''}\n\n¿Hay algo más en lo que pueda ayudarte con tu viaje?`,{booking,interpretation_example:offer.interpretation_example});
   }
   if(section==='flights')return conclude('Puedo ayudarte a solicitar un vuelo. Las tarifas publicadas aqu\u00ed corresponden a paquetes; un asesor revisar\u00e1 origen, destino, fechas y pasajeros antes de ofrecer un tiquete independiente.',{handoff:true});
@@ -645,25 +664,24 @@ class Controller{
    return conclude(`La última actualización muestra ${selected.available} cupos para tu grupo de ${count}. ¿Quieres revisar otra salida?`);
   }
   if(!profile.name){dialog.awaiting='name';dialog.commercial.pending_question='name';this.saveDialog(job.owner,job.conversation_id,dialog);return conclude(departureInfo+'¿A nombre de quién preparamos la solicitud?');}
-  if(!profile.email&&(needsPassengers||!profile.phone)){dialog.awaiting='contact';dialog.commercial.pending_question='contact';this.saveDialog(job.owner,job.conversation_id,dialog);return conclude(needsPassengers?'¿A qué correo debemos enviar el comprobante de la reserva?':'Compárteme un correo o un teléfono con indicativo internacional para asociar la solicitud.');}
-  if(!profile.consent_at){dialog.awaiting='consent';dialog.commercial.pending_question='consent';this.saveDialog(job.owner,job.conversation_id,dialog);return conclude('¿Autorizas a Turismo Tropical a guardar los datos que compartiste para atender esta solicitud y gestionar la reserva? Puedes consultar la información de privacidad del sitio antes de aceptar.');}
-  if(needsPassengers){
-   if(dialog.awaiting==='passengers'&&catalogRequest?.type==='passengers'){
-    const retry=/^(?:si|ok|continua|continuar|dale|listo|intenta (?:otra vez|de nuevo)|reintentar)[.! ]*$/.test(text);
-    const prior=retry&&(this.assertConversation(job.owner,job.conversation_id).messages||[]).slice(-5,-1)
-     .findLast(message=>message.role==='user'&&passengerNames(message.text).length===count);
-    const names=prior?passengerNames(prior.text):passengerNames(last.text);
-    if(names.length===count){
-     dialog.passenger_names=names;
-     dialog.passenger_message_ids=[...(dialog.passenger_message_ids||[]).slice(-15),prior?.id||last.id];
-     this.saveDialog(job.owner,job.conversation_id,dialog);
-    }
-   }
-   if(dialog.passenger_names?.length!==count){
-    dialog.awaiting='passengers';dialog.commercial.pending_question='passengers';
+  if(needsPassengers&&dialog.awaiting==='passengers'&&catalogRequest?.type==='passengers'){
+   const retry=/^(?:si|ok|continua|continuar|dale|listo|intenta (?:otra vez|de nuevo)|reintentar)[.! ]*$/.test(text);
+   const prior=retry&&(this.assertConversation(job.owner,job.conversation_id).messages||[]).slice(-5,-1)
+    .findLast(message=>message.role==='user'&&passengerNames(message.text).length===count);
+   const names=passengerNames(prior?.text||last.text);
+   if(names.length===count){
+    dialog.passenger_names=names;
+    dialog.passenger_message_ids=[...(dialog.passenger_message_ids||[]).slice(-15),prior?.id||last.id];
     this.saveDialog(job.owner,job.conversation_id,dialog);
-    return conclude(`Para emitir el comprobante, escribe los nombres completos de los ${count} pasajeros, separados por comas o saltos de línea. Incluye al titular si viaja.`);
    }
+  }
+  const contactQuestion=missingContact(profile);
+  if(contactQuestion)return askForContact(contactQuestion);
+  if(!profile.consent_at){dialog.awaiting='consent';dialog.commercial.pending_question='consent';this.saveDialog(job.owner,job.conversation_id,dialog);return conclude('¿Autorizas a Turismo Tropical a guardar los datos que compartiste para atender esta solicitud y gestionar la reserva? Puedes consultar la información de privacidad del sitio antes de aceptar.');}
+  if(needsPassengers&&dialog.passenger_names?.length!==count){
+   dialog.awaiting='passengers';dialog.commercial.pending_question='passengers';
+   this.saveDialog(job.owner,job.conversation_id,dialog);
+   return conclude(`Para emitir el comprobante, escribe los nombres completos de los ${count} pasajeros, separados por comas o saltos de línea. Incluye al titular si viaja.`);
   }
   selected=(await this.api('availability.get',{departure_id:selected.departure.id},this.op(job.id,'availability'))).data;
   if(selected.available<count)return conclude('El cupo cambió mientras conversábamos. Podemos revisar otra salida antes de confirmar.');
@@ -681,11 +699,11 @@ class Controller{
   const booking=await this.api('bookings.create',{id:'booking-'+hash(quoteId).slice(0,32),quote_id:quoteId,expected_quote_version:quote.data.version,hold:!needsPassengers},this.op(job.id,'prebooking'));
   const policy=selected.policy,fingerprint=hash(JSON.stringify({quote:quoteId,total:quote.data.total_minor,policy:policy.policy_version,date:selected.departure.departure_date,party:count}));
   dialog.demo=selected.demo;dialog.quote_id=quoteId;dialog.pending_booking_id=booking.data.booking_id;dialog.awaiting='acceptance';dialog.commercial.intent='awaiting_acceptance';dialog.commercial.pending_question='acceptance';dialog.commercial.selected={...offerSnapshot(selected),price_minor:quote.data.total_minor,price_kind:'total_quote'};dialog.offer={source:'backend',displayed:false,policy_presented:true,quote_id:quoteId,policy_version:policy.policy_version,total_minor:quote.data.total_minor,currency:quote.data.currency,departure_date:selected.departure.departure_date,return_date:selected.departure.return_date,travelers:count,fingerprint,session_id:this.canonicalSession(job.owner),section,conversation_id:job.conversation_id,booking_version:booking.data.version,...(needsPassengers?{passenger_names:[...dialog.passenger_names]}:{}),shown_at:now(),expires_at:new Date(Math.min(Date.parse(booking.data.hold_expires_at)||Infinity,Date.now()+15*60000)).toISOString()};
-  dialog.offer.contact_fingerprint=hash(JSON.stringify([profile.name,profile.email||'',profile.phone||'']));
+  dialog.offer.contact_fingerprint=hash(JSON.stringify([profile.name,profile.email,profile.phone]));
   dialog.offer.group_signature=groupSignature(slots);
   this.saveDialog(job.owner,job.conversation_id,dialog);
   this.record(job.owner,'requests',{id:requestId,createdAt:now(),name:profile.name,email:profile.email,phone:profile.phone,destination:selected.trip.name,section,date:selected.departure.departure_date,travelers:count,status:'En gestión',notes:'Cotización preparada por Tropi.',sessionId:this.canonicalSession(job.owner)},quote.data.changes.find(c=>c.entity==='requests')?.version||1,job.id);
-  return conclude(`Resumen de la reserva interna:\n\nTitular: ${profile.name}\nDestino y paquete: ${selected.trip.name}\nSalida: ${departureLabel(selected.departure)}; regreso ${displayDate(selected.departure.return_date)}.\nDuración: ${selected.trip.days} días y ${selected.trip.nights} noches.\n${slots.adults} adulto(s)${slots.child_ages.length?', menores de '+slots.child_ages.join(', ')+' años':''}.\n${needsPassengers?'Pasajeros: '+dialog.passenger_names.join(', ')+'.\n':''}Acomodación: ${accommodation==='single'?'individual':'doble/triple'}.\n${selected.demo?'Total de demostración':'Total cotizado'}: **${money(quote.data.total_minor,quote.data.currency)}**.\n\nIncluye: ${policy.includes}\nNo incluye: ${policy.excludes}\nCondiciones ${policy.policy_version}: ${policy.payment_terms}\nCambios: ${policy.changes}\nCancelaciones y devoluciones: ${policy.withdrawal_and_refunds}\n\n${needsPassengers?'Volveré a comprobar los cupos al confirmar.':'El cupo está bloqueado temporalmente hasta '+new Date(booking.data.hold_expires_at).toLocaleTimeString('es-CO',{timeZone:'America/Bogota',hour:'2-digit',minute:'2-digit'})+'.'} ${policy.disclaimer}\n\n¿Confirmas que la información es correcta y aceptas los términos y condiciones para continuar con esta reserva interna? Puedes responder con tus propias palabras.`,{offer:{quote_id:quoteId,policy_version:policy.policy_version}});
+  return conclude(`Resumen de la reserva interna:\n\nTitular: ${profile.name}\n${contactLines(profile)}\nDestino y paquete: ${selected.trip.name}\nSalida: ${departureLabel(selected.departure)}; regreso ${displayDate(selected.departure.return_date)}.\nDuración: ${selected.trip.days} días y ${selected.trip.nights} noches.\n${slots.adults} adulto(s)${slots.child_ages.length?', menores de '+slots.child_ages.join(', ')+' años':''}.\n${needsPassengers?'Pasajeros: '+dialog.passenger_names.join(', ')+'.\n':''}Acomodación: ${accommodation==='single'?'individual':'doble/triple'}.\n${selected.demo?'Total de demostración':'Total cotizado'}: **${money(quote.data.total_minor,quote.data.currency)}**.\n\nIncluye: ${policy.includes}\nNo incluye: ${policy.excludes}\nCondiciones ${policy.policy_version}: ${policy.payment_terms}\nCambios: ${policy.changes}\nCancelaciones y devoluciones: ${policy.withdrawal_and_refunds}\n\n${needsPassengers?'Volveré a comprobar los cupos al confirmar.':'El cupo está bloqueado temporalmente hasta '+new Date(booking.data.hold_expires_at).toLocaleTimeString('es-CO',{timeZone:'America/Bogota',hour:'2-digit',minute:'2-digit'})+'.'} ${policy.disclaimer}\n\n¿Confirmas que la información es correcta y aceptas los términos y condiciones para continuar con esta reserva interna? Puedes responder con tus propias palabras.`,{offer:{quote_id:quoteId,policy_version:policy.policy_version}});
  }
  async complete(job,planner){
   if(job.status==='completed')return job.result;
@@ -708,6 +726,11 @@ class Controller{
      }
      this.catalog.updateInventory(dialog.selected_departure);
      decision={message:'La disponibilidad o la vigencia cambió. Puedo volver a consultar esta salida o mostrarte otra. ¿Qué prefieres?',review_code:e.code};
+    }else if(['BOOKING_CONTACT_REQUIRED','BOOKING_CONTACT_CHANGED'].includes(e.code)){
+     const dialog=this.dialog(job.owner,job.conversation_id);
+     dialog.awaiting='contact';dialog.commercial.pending_question='contact';
+     this.saveDialog(job.owner,job.conversation_id,dialog);
+     decision={message:'Para verificar los datos de la reserva, ¿me confirmas el correo para el comprobante y tu teléfono con indicativo de país?'};
     }else decision={message:'El equipo puede revisar este paso antes de confirmar. Tu conversación sigue guardada.',review_code:e.code};
    }
    this.store.set('decision:'+job.id,decision);

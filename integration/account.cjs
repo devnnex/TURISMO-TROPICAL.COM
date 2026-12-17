@@ -50,7 +50,9 @@ function createAccount({store,config,backendCall}) {
       const token=crypto.randomBytes(32).toString('base64url');
       const digest=hash(token);
       store.set('admin:reset',{digest,created:now,expires:now+15*60000});
-      mail('mail.reset',{email:to,token,site:config().adminSite},'reset-'+crypto.randomUUID()).catch(()=>{
+      mail('mail.reset',{email:to,token,site:config().adminSite},'reset-'+crypto.randomUUID()).then(()=>{
+        store.set('admin:last-recovery-delivery',{accepted:true,at:Date.now()});
+      }).catch(()=>{
         if(store.get('admin:reset')?.digest===digest)store.set('admin:reset',null);
         store.set('admin:mail-error',Date.now());
       });

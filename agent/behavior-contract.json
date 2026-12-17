@@ -16,6 +16,7 @@
     "reply"
   ],
   "properties": {
+    "interpretation_review": { "type": "boolean" },
     "schema_version": { "const": "tt-agent-v1" },
     "section": { "enum": ["inspiration", "national", "international", "getaways", "flights", "bookings"] },
     "intent": {
@@ -67,6 +68,7 @@
         "selection_index"
       ],
       "properties": {
+        "children_count": { "type": ["integer", "null"], "minimum": 0, "maximum": 100 },
         "destination": { "type": ["string", "null"], "maxLength": 150 },
         "origin": { "type": ["string", "null"], "maxLength": 150 },
         "departure_date": { "type": ["string", "null"], "pattern": "^\\d{4}-\\d{2}-\\d{2}$" },

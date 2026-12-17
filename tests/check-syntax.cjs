@@ -15,6 +15,8 @@ for (const file of [
   'integration/advice.cjs',
   'integration/commercial-continuity.cjs',
   'integration/conversation-context.cjs',
+  'integration/customer-details.cjs',
+  'agent/customer-language.cjs',
   'integration/job-runner.cjs',
   'integration/conversation-buffer.cjs',
   'admin-assistant.js',

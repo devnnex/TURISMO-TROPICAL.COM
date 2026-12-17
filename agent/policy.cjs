@@ -2,6 +2,7 @@
 
 // These checks are server-side policy, not model instructions. No network or secret access.
 const schema = require('./behavior-contract.json');
+const {acceptanceIntent} = require('./customer-language.cjs');
 const sections = new Set(schema.properties.section.enum);
 const isObject = (value) => !!value && typeof value === 'object' && !Array.isArray(value);
 const exactKeys = (value, allowed) => Object.keys(value).every((key) => allowed.includes(key));
@@ -220,23 +221,10 @@ function validateAcceptance(input) {
     return reject('offer_changed');
   if (input.current_offer_fingerprint && input.current_offer_fingerprint !== offer.fingerprint)
     return reject('offer_changed');
-  const acceptedPhrases = new Set([
-    'si acepto',
-    'acepto',
-    'confirmo',
-    'si confirmo',
-    'confirmo la reserva',
-    'si confirmo la reserva',
-    'acepto la reserva',
-    'acepto esa reserva',
-    'si quiero reservar',
-    'quiero confirmar la reserva',
-    'acepto las condiciones y confirmo la reserva',
-  ]);
-  if (typeof input.message !== 'string' || /[¿?]/.test(input.message))
-    return reject('acceptance_is_question');
-  const text = canonicalText(input.message);
-  if (!acceptedPhrases.has(text)) return reject('acceptance_not_unambiguous');
+  if (typeof input.message !== 'string') return reject('acceptance_not_unambiguous');
+  const meaning=acceptanceIntent(input.message);
+  if(meaning.kind==='question')return reject('acceptance_is_question');
+  if(!['explicit','affirmative'].includes(meaning.kind))return reject('acceptance_not_unambiguous');
   return {
     ok: true,
     quote_id: offer.quote_id,

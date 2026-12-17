@@ -6,12 +6,14 @@ const {approvedKnowledge} = require('../agent/policy.cjs');
 const {extractDiscovery,proposeDiscovery} = require('./travel-discovery.cjs');
 const {classifyCommercialReply,commercialReply,commercialState} = require('./commercial-continuity.cjs');
 const {advisorState,contextualAnswer,conversationContext,serviceRedirect} = require('./conversation-context.cjs');
+const {acceptanceIntent,normalizeCustomerText}=require('./customer-details.cjs');
 const prompt = fs.readFileSync(path.join(__dirname,'../agent/advisor-prompt.md'),'utf8');
-const fold = s => s.normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase();
+const fold = normalizeCustomerText;
 
 // The model may advise. Only the existing transaction controller can take actions.
 function needsOperation(message, section, dialog, context = null) {
   const s = fold(message).trim();
+  if(dialog.booking_id&&['explicit','affirmative'].includes(acceptanceIntent(message).kind))return true;
   if(contextualAnswer(message,context))return true;
   const commercial=classifyCommercialReply(message,commercialState(dialog,context));
   if (commercial?.type==='reserve'||commercial?.type==='advance') return true;
@@ -68,6 +70,7 @@ function planAdvice(job, controller) {
   const last = conversation.messages[index];
   const redirect=serviceRedirect(last.text);
   if(redirect)return {serviceReply:redirect,context:{}};
+  controller.captureTurn(job);
   const dialog = controller.dialog(owner,id);
   const profile = controller.profile(owner);
   const clean = text => controller.sanitize(text,profile);

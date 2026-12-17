@@ -85,9 +85,16 @@ const acceptance = {
 assert(validateAcceptance(acceptance).ok);
 assert.equal(validateAcceptance(acceptance).acceptance.reference, 'conversation-one/accept-message-one');
 pass('Contextual explicit acceptance cites the actual message and policy');
+for(const message of ['Sí','Sí, por favor','Dale','de una','Perfecto','Estoy de acuerdo con las condiciones','asepto las condisiones del paquete','Carlos Ejemplo, viajero@example.com, +573001234567, aceptó las condiciones del paquete','Todo está correcto, gracias','No quiero más información, acepto las condiciones']){
+ assert(validateAcceptance({...acceptance,message}).ok,message);
+ assert(!validateAcceptance({...acceptance,message,active_offer:null}).ok,'Natural acceptance still requires a real offer');
+ assert(!validateAcceptance({...acceptance,message,last_assistant_message_id:'another-question'}).ok,'Natural acceptance must answer the current offer');
+}
+pass('Natural, comma-separated and misspelled acceptance is accepted only against the current verified offer');
 for (const message of [
-  'Sí',
-  'Perfecto',
+  'No',
+  'No sé, acepto',
+  'Tal vez acepto las condiciones',
   'Me interesa.',
   'No acepto esa reserva.',
   'Acepto, pero cambia las fechas.',

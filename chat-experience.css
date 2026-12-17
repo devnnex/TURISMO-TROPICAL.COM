@@ -54,6 +54,14 @@
 .travel-sidebar .site-footer {display:flex;flex-wrap:wrap;gap:8px;min-height:0;padding:12px 0;color:#385464;}
 .travel-sidebar .site-footer button {color:inherit;}
 .travel-sidebar .footer-center {display:none;}
+@media(max-width:760px) {
+ .travel-page .travel-sidebar .site-header {flex-shrink:0;padding-top:max(16px,env(safe-area-inset-top));}
+ .travel-page .travel-sidebar .brand {color:#f5fcff;max-width:100%;}
+ .travel-page .travel-sidebar .brand-name {color:#f5fcff;font-size:20px!important;letter-spacing:-.6px;}
+ .travel-page .travel-sidebar .brand-tagline {color:#cbe9f5;}
+ .travel-page .travel-sidebar .brand img {width:44px;height:44px;padding:3px;background:#f3fbff;border-radius:13px;}
+ .travel-page .travel-sidebar .top-nav button,.travel-page .travel-sidebar .admin-link {color:#e2f4fc;}
+}
 .travel-page .composer-area {padding-bottom:max(12px,env(safe-area-inset-bottom));}
 .travel-page .chat-header {padding-top:max(12px,env(safe-area-inset-top));}
 #voiceRecord[aria-pressed="true"] {color:#a52538;background:#ffe5e7;}

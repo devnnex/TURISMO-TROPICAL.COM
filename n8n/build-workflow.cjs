@@ -4,7 +4,8 @@ const root=path.join(__dirname,'..');
 const localEnv=(()=>{try{return Object.fromEntries(fs.readFileSync(path.join(root,'.env'),'utf8').split(/\r?\n/).filter(s=>/^\s*[A-Z][A-Z0-9_]*\s*=/.test(s)).map(s=>{const i=s.indexOf('=');return[s.slice(0,i).trim(),s.slice(i+1).trim().replace(/^(['"])(.*)\1$/,'$2')];}));}catch{return {};}})();
 const gatewayInternalUrl=String(process.env.TT_GATEWAY_INTERNAL_URL||localEnv.TT_GATEWAY_INTERNAL_URL||'http://127.0.0.1:4173').replace(/\/+$/,'');
 const schema=JSON.parse(fs.readFileSync(path.join(root,'agent/behavior-contract.json'),'utf8'));
-const policySource=fs.readFileSync(path.join(root,'agent/policy.cjs'),'utf8').replace(/const schema = require\('\.\/behavior-contract\.json'\);/,`const schema = ${JSON.stringify(schema)};`);
+const languageSource=fs.readFileSync(path.join(root,'agent/customer-language.cjs'),'utf8');
+const policySource=fs.readFileSync(path.join(root,'agent/policy.cjs'),'utf8').replace(/const schema = require\('\.\/behavior-contract\.json'\);/,`const schema = ${JSON.stringify(schema)};`).replace(/const \{acceptanceIntent\} = require\('\.\/customer-language\.cjs'\);/,`const {acceptanceIntent}=(()=>{const module={exports:{}};${languageSource}\nreturn module.exports;})();`);
 if(/require\(/.test(policySource))throw new Error('Unexpected external dependency in workflow guard.');
 const adapterSource=fs.readFileSync(path.join(root,'agent/model-adapter.cjs'),'utf8').replace(/const \{parseDecision,emptySlots\}=require\('\.\/policy\.cjs'\);/, 'const {parseDecision,emptySlots}=policy;');
 const parse=`const policy=(()=>{const module={exports:{}};${policySource}\nreturn module.exports;})();
@@ -13,6 +14,7 @@ const context=$('Verificar ticket y cargar contexto').first().json;
 const content=$json.choices?.[0]?.message?.content;
 const parsed=context.exploration===true?policy.parseDecision({schema_version:'tt-agent-v1',section:context.section,intent:'search',confidence:0.85,next_step:'ask',slots:policy.emptySlots(),missing_fields:[],acceptance_candidate:'none',reply:typeof content==='string'?content:''},context.section):adapter.parseModelDecision(typeof content==='string'?content:'',context.section);
 if(context.exploration===true&&(!content||!String(content).trim())){parsed.ok=false;parsed.errors=['response:empty'];}
+if(parsed.ok&&context.context_version!==2){delete parsed.value.interpretation_review;delete parsed.value.slots.children_count;}
 return [{json:{planner:parsed.ok?parsed.value:null,valid:parsed.ok,model:$json.model||null,validation_errors:parsed.ok?[]:parsed.errors}}];`;
 const definitions=[];
 const q=JSON.stringify;
@@ -49,4 +51,8 @@ const code=`import {workflow,node,trigger,ifElse,sticky,expr} from '@n8n/workflo
 .group('Entrada verificada',[normalize,prepare],{description:'Valida un ticket privado, recupera memoria por seccion y prepara contexto anonimo.'})
 .group('Atencion y registro comprobado',[needsModel,primary,parsePrimary,validPrimary,deterministic,apply,reply],{description:'OpenAI GPT-4o mini, validacion, respaldo determinista y registro autorizado.'});\n`;
 fs.writeFileSync(path.join(__dirname,'turismo-tropical.sdk.js'),code);
+const exportPath=path.join(__dirname,'turismo-tropical.workflow.json');
+const exported=JSON.parse(fs.readFileSync(exportPath,'utf8'));
+for(const item of exported.nodes)if(item.name==='Validar contrato independiente del modelo')item.parameters.jsCode=parse;
+fs.writeFileSync(exportPath,JSON.stringify(exported,null,2)+'\n');
 console.log('Static workflow SDK generated.');

@@ -95,7 +95,7 @@
     );
     renderStatus();
   }
-  function enqueue(intent) {
+  function enqueue(intent,rollback) {
     if (!enabled()) return null;
     queue = loadQueue();
     lastOrder = Math.max(Date.now() * 1000, lastOrder + 1, ...queue.map((q) => (q.order || 0) + 1));
@@ -109,6 +109,7 @@
       order: lastOrder,
       wire: null,
       error: '',
+      ...(rollback?{rollback:structuredClone(rollback)}:{}),
     };
     if (intent.type === 'chat.reply.request') {
       const conversation = (TT.read().conversations || []).find(
@@ -173,7 +174,7 @@
         oldMap.delete(record.id);
       }
       for (const [id, record] of oldMap)
-        if (!record.demo) enqueue({ type: 'record.archive', collection, id });
+        if (!record.demo) enqueue({ type: 'record.archive', collection, id },panel?record:undefined);
     }
     if (JSON.stringify(before.brand) !== JSON.stringify(after.brand))
       enqueue({ type: 'brand.patch', patch: after.brand });
@@ -383,9 +384,16 @@
           Math.min(60000, 1000 * 2 ** Math.min(item.attempts, 6)) +
           Math.floor(Math.random() * 500);
         persist(pending);
+        if(pending.status==='failed'&&item.intent.type==='record.archive'&&pending.rollback){
+          TT.update(data=>{
+            const records=data[item.intent.collection];
+            if(records&&!records.some(record=>record.id===item.intent.id))records.push(pending.rollback);
+          },{remote:true});
+          window.dispatchEvent(new Event('tt:external-change'));
+        }
         if (pending.status === 'failed')
           TT.toast(
-            'Un cambio necesita revisión. Puedes reintentarlo desde el estado de sincronización.',
+            panel?error.message:'Un cambio necesita revisión. Puedes reintentarlo desde el estado de sincronización.',
             'info',
           );
       }
@@ -585,6 +593,16 @@
     if (!enabled()) pendingReplies.clear();
     emit();
     if (enabled()) {
+      if(panel){
+        const supported=new Set(['requests','bookings','customers','prospects','conversations','team']);
+        for(const item of loadQueue()){
+          if(item.status==='failed'&&item.errorCode==='ADMIN_ACTION_REVIEW'&&
+             ['record.patch','record.archive'].includes(item.intent.type)&&supported.has(item.intent.collection)&&
+             (item.intent.type==='record.archive'||item.intent.collection!=='bookings')){
+            item.status='pending';item.attempts=0;item.nextAttemptAt=0;persist(item);
+          }
+        }
+      }
       schedule(50);
       pollNow();
     }

@@ -18,6 +18,31 @@
   const channel =
     typeof BroadcastChannel === 'function' ? new BroadcastChannel('tt-owner-notifications') : null;
   const state = {};
+  let audio=null;
+  function enableSound(){
+    const Audio=window.AudioContext||window.webkitAudioContext;
+    if(!Audio)return;
+    try{
+      audio||=new Audio();
+      if(audio.state==='suspended')audio.resume().catch(()=>{});
+    }catch{}
+  }
+  function playBookingSound(){
+    if(audio?.state!=='running')return;
+    const start=audio.currentTime;
+    [523.25,659.25,783.99].forEach((frequency,index)=>{
+      const at=start+index*0.085,tone=audio.createOscillator(),volume=audio.createGain();
+      tone.type='sine';
+      tone.frequency.setValueAtTime(frequency,at);
+      volume.gain.setValueAtTime(0.001,at);
+      volume.gain.exponentialRampToValueAtTime(0.10,at+0.025);
+      volume.gain.exponentialRampToValueAtTime(0.001,at+0.22);
+      tone.connect(volume);volume.connect(audio.destination);
+      tone.start(at);tone.stop(at+0.23);
+      tone.onended=()=>{tone.disconnect();volume.disconnect();};
+    });
+  }
+  document.addEventListener('click',enableSound,{capture:true,passive:true});
   const icon = (name) => window.TT?.icon?.(name) || '';
   const escape = (value) =>
     window.TT?.esc?.(value) ||
@@ -149,7 +174,7 @@
       const {id, destination, date} = detail.request;
       if (typeof id !== 'string' || !id || detail.request.version !== 1) return null;
       return {
-        key: 'request.created:' + id, requestId:id, reference:id, version:1,
+        key: 'request.created:' + id, requestId:id, reference:window.TT?.reference?.(id)||id, version:1,
         destination:[destination,date].filter(Boolean).join(' · '),
         createdAt:new Date().toISOString(), read:false, systemShown:false,
       };
@@ -202,6 +227,8 @@
     if (announcement) announcement.textContent = `${title}, referencia ${notice.reference}.`;
     if (!document.getElementById('adminShell')?.hidden)
       toast(`${title} · ${notice.reference}`, 'success');
+    if(!document.getElementById('adminShell')?.hidden&&notice.bookingId&&!notice.changeRequestId&&
+      detail.occurred_at&&Date.now()-Date.parse(detail.occurred_at)<30000)playBookingSound();
     channel?.postMessage({ type: 'refresh' });
     if (preferences.enabled && readPermission() === 'granted') {
       const sw = await getRegistration();
@@ -463,11 +490,15 @@
         : 'Activa los avisos de este dispositivo para enterarte de las solicitudes y reservas confirmadas.';
       action = '<button class="primary" id="enableNotifications">Activar notificaciones</button>';
     }
-    bar.innerHTML = `${icon('bell')}<div class="notification-permission-copy"><strong>${escape(title)}</strong><p>${escape(lastError || copy)}</p></div><div class="notification-permission-actions">${action}${window.TTPWA?.canInstall ? '<button class="secondary" id="installAgencyApp">Instalar app</button>' : ''}</div>`;
+    bar.innerHTML = `${icon('bell')}<div class="notification-permission-copy"><strong>${escape(title)}</strong><p>${escape(lastError || copy)}</p></div><div class="notification-permission-actions">${action}<button class="text-link" id="testBookingSound">Probar sonido</button>${window.TTPWA?.canInstall ? '<button class="secondary" id="installAgencyApp">Instalar app</button>' : ''}</div>`;
     bar.querySelectorAll('button').forEach((button) => (button.disabled = busy));
     document.getElementById('enableNotifications')?.addEventListener('click', enable);
     document.getElementById('disableNotifications')?.addEventListener('click', disable);
     document.getElementById('notificationHelp')?.addEventListener('click', showHelp);
+    document.getElementById('testBookingSound')?.addEventListener('click',async()=>{
+      enableSound();
+      try{if(audio?.state==='suspended')await audio.resume();playBookingSound();}catch{}
+    });
     document.getElementById('installAgencyApp')?.addEventListener('click', () => window.TTPWA.install());
     renderBadge();
     window.dispatchEvent(new CustomEvent('tt:notification-state', { detail: stateSnapshot() }));

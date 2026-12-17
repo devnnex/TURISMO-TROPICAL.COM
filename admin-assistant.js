@@ -24,11 +24,11 @@
     const data=await assistant({message:form.elements.message.value});
     answer.innerHTML='<p>'+esc(data.message)+'</p>';
     if(data.records?.length){
-     answer.insertAdjacentHTML('beforeend','<div>'+data.records.map(row=>`<details class="info-card"><summary>${esc(row.reference||row.name||row.id)}</summary><dl>${Object.entries(row).filter(([key,value])=>value!==''&&!key.endsWith('_json')).map(([key,value])=>`<dt>${esc(key)}</dt><dd>${esc(String(value))}</dd>`).join('')}</dl></details>`).join('')+'</div>');
+     answer.insertAdjacentHTML('beforeend','<div>'+data.records.map(row=>`<details class="info-card"><summary>${esc(row.name||TT.reference(row))}</summary><dl>${Object.entries(row).filter(([key,value])=>value!==''&&!key.endsWith('_json')).map(([key,value])=>`<dt>${esc(key)}</dt><dd>${esc(String(value))}</dd>`).join('')}</dl></details>`).join('')+'</div>');
     }
     if(data.proposal){
      const plan=data.proposal;
-     answer.insertAdjacentHTML('beforeend',`<div class="info-card"><strong>${esc(plan.record_id)}</strong><p>${esc(plan.action)}</p><ul>${plan.fields.map(item=>`<li>${esc(item.field)} · ${esc(item.before??'Sin valor')} → ${esc(item.after)}</li>`).join('')}</ul><button class="primary" type="button">Aplicar cambio</button></div>`);
+     answer.insertAdjacentHTML('beforeend',`<div class="info-card"><strong>${esc(TT.reference({id:plan.record_id},'REG'))}</strong><p>${esc(plan.action)}</p><ul>${plan.fields.map(item=>`<li>${esc(item.field)} · ${esc(item.before??'Sin valor')} → ${esc(item.after)}</li>`).join('')}</ul><button class="primary" type="button">Aplicar cambio</button></div>`);
      const approve=answer.querySelector('button');
      approve.onclick=async()=>{
       approve.disabled=true;send.disabled=true;

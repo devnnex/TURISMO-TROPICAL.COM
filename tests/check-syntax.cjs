@@ -24,6 +24,7 @@ for (const file of [
   'admin-account.js',
   'integration/account.cjs',
   'integration/admin-assistant.cjs',
+  'integration/admin-records.cjs',
   'integration/admin-setup.cjs',
   'pwa.js',
   'notification-center.js',

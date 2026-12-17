@@ -64,9 +64,17 @@
   const section = value => sections.find(s=>s.id===value)||sections[0];
   const badge = status => `<span class="badge ${({'Nueva':'blue','En gestión':'amber','Confirmada':'green','Cancelada':'gray','Pendiente':'amber','En atención':'blue','Resuelta':'green'})[status]||'gray'}"><span></span>${esc(status)}</span>`;
   const today = () => new Intl.DateTimeFormat('en-CA', {timeZone:'America/Bogota',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date());
+  function reference(record, fallback='SOL') {
+    const value=String(record?.reference||record?.id||record||'');
+    const match=value.match(/^([a-z][a-z-]*)-([a-f0-9-]{24,})$/i);
+    if(!match)return value;
+    const labels={request:'SOL',booking:'RES',customer:'CLI',prospect:'PRO',conversation:'CHAT',team:'EQ',document:'DOC'};
+    const code=match[2].replace(/-/g,'').slice(-8).toUpperCase();
+    return (labels[match[1]]||fallback)+'-'+code.slice(0,4)+'-'+code.slice(4);
+  }
   function applyBrand() {const b=read().brand; if(/^#[0-9a-f]{6}$/i.test(b.color)) document.documentElement.style.setProperty('--accent', b.color); document.querySelectorAll('.brand-name').forEach(el => {if(b.name==='Turismo Tropical') el.innerHTML='turismo <b>tropical</b>'; else el.textContent=b.name;}); document.querySelectorAll('.brand-tagline').forEach(el=>el.textContent=b.tagline); if(b.logo && /^data:image\/(png|jpeg|webp);base64,/.test(b.logo)) document.querySelectorAll('.brand img').forEach(el=>el.src=b.logo); else document.querySelectorAll('.brand img').forEach(el=>el.src='assets/brand-mark.svg');}
   function exportCSV(filename, rows) {const cell=v=>{let s=String(v??''); if(/^[\s]*[=+@-]/.test(s)) s="'"+s; return '"'+s.replace(/"/g,'""')+'"';};const blob=new Blob(['\ufeff'+rows.map(r=>r.map(cell).join(';')).join('\r\n')],{type:'text/csv;charset=utf-8;'}); const url=URL.createObjectURL(blob); const a=document.createElement('a');a.href=url;a.download=filename;a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);toast('Archivo exportado.');}
-  window.TT={icon,icons,esc,id,sections,section,read,write,update,toast,modal,closeModal,confirm,money,date,time,initials,badge,today,applyBrand,exportCSV,key,seed};
+  window.TT={icon,icons,esc,id,sections,section,read,write,update,toast,modal,closeModal,confirm,money,date,time,initials,badge,today,reference,applyBrand,exportCSV,key,seed};
   icons(); applyBrand(); document.querySelectorAll('.current-year').forEach(el=>el.textContent=new Intl.DateTimeFormat('es',{year:'numeric',timeZone:'America/Bogota'}).format(new Date()));
   document.addEventListener('click', e=>{if(e.target.closest('[data-close-modal]')) closeModal();});
   modalEl()?.addEventListener('click', e=>{if(e.target===modalEl()){const r=modalEl().getBoundingClientRect();if(e.clientX<r.left||e.clientX>r.right||e.clientY<r.top||e.clientY>r.bottom)closeModal();}});

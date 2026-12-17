@@ -109,7 +109,8 @@ async function run() {
     assert.match(await fresh.say('¿Qué opinas del fútbol?'),/viajes, planes y reservas/i);
     const packages = await fresh.say('Hola tienes paquetes para Cartagena?');
     assert.match(packages, /Cartagena.*\(A\).*4 días.*3 noches/s);
-    assert(packages.includes(departure.departure_date), packages);
+    assert.match(packages,/\*\*VIERNES, 15 DE ENERO DE 2027\*\*/);
+    assert.match(packages,/\*\*\$\s*950\.000\*\*/);
     assert.match(packages, /EJEMPLO/i);
     assert.doesNotMatch(packages, /Paquete B|Santa Marta|hotel de 4 estrellas|te gustaría que/i);
     assert.match(await fresh.say('¿A qué hora sale Cartagena?'),/06:00/);
@@ -120,7 +121,7 @@ async function run() {
 
     const selection = await fresh.say('A');
     assert.match(selection, /Cuántos adultos/i);
-    assert(selection.includes(departure.departure_date), selection);
+    assert.match(selection,/15 DE ENERO DE 2027/);
     assert.equal(fresh.state().selected_departure, departure.id);
     const travelerCount = await fresh.say('Viajaremos 3');
     assert.match(travelerCount, /3 adulto\(s\).*menores/i);
@@ -151,6 +152,18 @@ async function run() {
     const nextVisitor=await traveler('after-reservation');
     assert.match(await nextVisitor.say('¿Cuántos cupos quedan en Cartagena?'),/37 cupos/);
     assert.equal(catalogReads,1,'Committed inventory reaches the next traveler without a Sheets search');
+    const repeatedContact=await traveler('returning-contact-new-session');
+    await repeatedContact.say('Quiero viajar a Cartagena');
+    await repeatedContact.say('2 adultos sin menores');
+    assert.match(await repeatedContact.say('Alex Ejemplo, alex-viajero@example.test, +573000000129'),/Autorizas/i);
+    assert.match(await repeatedContact.say('Autorizo'),/nombres completos/i);
+    const revisit=await repeatedContact.say('Alex Ejemplo, Sol Prueba');
+    assert.match(revisit,/Resumen de la reserva/i);
+    assert.match(await repeatedContact.say('Acepto y confirmo la reserva'),/quedó registrada y confirmada/i);
+    const contactBookings=runtime.records('bookings').filter(record=>record.status==='confirmed');
+    assert.equal(contactBookings.length,2);
+    assert.equal(new Set(contactBookings.map(record=>record.customer_id)).size,2,'A new public session does not inherit the previous customer record');
+    assert.match(await nextVisitor.say('¿Cuántos cupos quedan en Cartagena?'),/35 cupos/);
 
     const byDuration = await traveler('duration');
     await byDuration.say('Hola tienes paquetes para Cartagena?');
@@ -192,7 +205,7 @@ async function run() {
     ]);
     assert.match(await olderInquiry.say('Si ambos'), /Cartagena.*\(A\)/s);
     const requestedDates = await olderChoice.say('No, ese me gusta, me apuntaré a ese, ¿cuándo salen?');
-    assert(requestedDates.includes(departure.departure_date), requestedDates);
+    assert.match(requestedDates,/15 DE ENERO DE 2027/);
     assert.doesNotMatch(requestedDates, /hotel de 4 estrellas|un momento/i);
 
     const lastSeats=runtime.records('departures').find(record=>record.id==='S002');

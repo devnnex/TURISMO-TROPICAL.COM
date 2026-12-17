@@ -54,6 +54,14 @@ const {createRuntime}=require('./apps-script-mock.cjs');const {Store}=require('.
  const {chromium}=require('playwright');const browser=await chromium.launch({executablePath:process.env.BROWSER_PATH||'C:/Program Files/Google/Chrome/Application/chrome.exe',headless:true});
  try{
   const client=await browser.newContext({reducedMotion:'reduce'}),owners=await browser.newContext();const page=await client.newPage(),admin=await owners.newPage();const errors=[];page.on('pageerror',e=>errors.push(e.message));admin.on('pageerror',e=>errors.push(e.message));
+  await owners.addInitScript(()=>{
+   window.bookingSoundNotes=0;
+   window.AudioContext=class {
+    state='running';currentTime=1;destination={};
+    createOscillator(){return {frequency:{setValueAtTime(){}},connect(){},disconnect(){},start(){window.bookingSoundNotes++;},stop(){}};}
+    createGain(){return {gain:{setValueAtTime(){},exponentialRampToValueAtTime(){}},connect(){},disconnect(){}};}
+   };
+  });
   await page.goto(base);await page.waitForFunction(()=>window.TT_REMOTE?.enabled);await admin.goto(base+'/admin.html');await admin.waitForFunction(()=>window.TT_REMOTE?.enabled);assert(await admin.locator('#demoLogin').isHidden());
   await admin.locator('[name="username"]').fill('owner');await admin.locator('#pinInput').fill('test-owner-password');await admin.locator('#loginForm').evaluate(f=>f.requestSubmit());await admin.locator('#adminShell').waitFor({state:'visible'});
   const assistantURL=base+'/api/admin/assistant?panel=1';
@@ -114,11 +122,14 @@ const {createRuntime}=require('./apps-script-mock.cjs');const {Store}=require('.
    assert.equal(recovered.status,'completed');assert.equal(recoveredReplies.length,1);assert(recoveredReplies[0].text.includes('naturaleza'));assert(!recoveredReplies[0].text.includes('interrumpi'));assert.equal(gateway.store.db.prepare("SELECT COUNT(*) AS n FROM events WHERE type='chat.failed'").get().n,0);
    console.log('PASS An interrupted partial stream is replaced by one coherent saved answer without asking the traveler to resend');
   await page.locator('[data-section="national"]').click();
+  await admin.locator('#testBookingSound').click();
+  await admin.evaluate(()=>{window.bookingSoundNotes=0;});
   async function say(text,expected){await page.locator('#chatInput').fill(text);await page.locator('#chatForm').evaluate(f=>f.requestSubmit());try{await page.waitForFunction(t=>document.querySelector('#messages').textContent.includes(t),expected,{timeout:15000});}catch(e){console.error('EXPECTED',expected,'UI',await page.locator('#messages').textContent(),'JOBS',gateway.store.db.prepare('SELECT id,status,error FROM jobs').all(),'SYNC',await page.evaluate(()=>TT.sync.getStatus()));throw e;}await page.waitForFunction(()=>document.querySelector('#typingIndicator').hidden);}
   await say('Quiero viajar a Cartagena','Cuántos adultos');await say('Somos dos adultos y sin menores','nombre');await say('Me llamo Ana Ejemplo, mi correo es ana-gateway@example.com','Autorizas');await say('Sí autorizo','nombres completos');await say('Ana Ejemplo, Luz Prueba','Total de demostración');
   assert.equal(runtime.records('customers').length,0);await say('Me interesa','aceptes su resumen');assert.equal(runtime.records('bookings').filter(b=>b.status==='confirmed').length,0);
   await say('Acepto las condiciones y confirmo la reserva','quedó registrada y confirmada');assert.equal(runtime.records('bookings').filter(b=>b.status==='confirmed').length,1);
   await admin.waitForFunction(()=>TT.read().bookings?.some(b=>b.status==='confirmed'));await page.waitForFunction(()=>document.querySelector('.booking-success-card')||document.querySelector('[role="status"]')?.textContent.includes('reserva'));
+  await admin.waitForFunction(()=>window.bookingSoundNotes===3);
   await admin.locator('#notificationsButton').click();
   await admin.locator('[data-request-notice]:not([data-request-notice=""])').waitFor();
   assert.equal(await admin.locator('[data-request-notice]:not([data-request-notice=""])').count(),1);
@@ -229,6 +240,24 @@ const {createRuntime}=require('./apps-script-mock.cjs');const {Store}=require('.
   assert.equal(deliveries.length,2);
   assert.equal(gateway.store.list('', 'bookings',true).length,1);
   console.log('PASS Private one-use activation creates the chief directly with email and password and preserves the reservation');
+  const archivedBooking=runtime.records('bookings')[0];
+  await forgot.goto(base+'/admin.html#customers');
+  await forgot.locator('#customerTable [data-edit-customer]').first().click();
+  await forgot.getByRole('button',{name:'Eliminar cliente'}).click();
+  await forgot.locator('#confirmAction').click();
+  await forgot.locator('#customerTable [data-edit-customer]').waitFor({state:'hidden'});
+  await forgot.waitForFunction(()=>TT.sync.getStatus().queue.length===0);
+  assert.equal(runtime.records('bookings')[0].status,'confirmed','Removing a customer from the panel preserves its confirmed booking');
+  assert(runtime.records('config').some(row=>row.id.startsWith('admin.hidden.customers.')));
+  await forgot.goto(base+'/admin.html#requests');
+  await forgot.locator('#requestTable [data-open-request]').first().click();
+  await forgot.getByRole('button',{name:'Retirar reserva'}).click();
+  await forgot.locator('#confirmAction').click();
+  await forgot.locator('#requestTable [data-open-request]').waitFor({state:'hidden'});
+  await forgot.waitForFunction(()=>TT.sync.getStatus().queue.length===0);
+  assert.equal(runtime.records('bookings').find(row=>row.id===archivedBooking.id).status,'cancelled');
+  assert.equal(runtime.records('departures').find(row=>row.id===archivedBooking.departure_id).seats_reserved,0);
+  console.log('PASS Admin removes a linked customer without removing travel history, and cancels and archives a reservation through the panel');
   const temporary=await account.replaceWithTemporaryAccess('1234');
   assert.equal((await owners.request.get(base+'/api/session/check?panel=1')).status(),401);
   assert.equal((await client.request.post(base+'/api/admin/login?panel=1',{data:{username:'admin',password:'1234'}})).status(),401);

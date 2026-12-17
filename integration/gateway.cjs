@@ -3,6 +3,7 @@ const fs=require('node:fs');const path=require('node:path');const crypto=require
 const {Store}=require('./store.cjs');const {runAgentJob}=require('./job-runner.cjs');const {Controller,GatewayError,hash}=require('./controller.cjs');const {createPushService}=require('./push-service.cjs');
 const {createAccount}=require('./account.cjs');
 const {createAdminAssistant}=require('./admin-assistant.cjs');
+const {createAdminRecords}=require('./admin-records.cjs');
 const {planAdvice,runAdvice,recoveryAdvice}=require('./advice.cjs');
 const sections=['inspiration','national','international','getaways','flights','bookings'];
 const parseEnv=file=>{try{return Object.fromEntries(fs.readFileSync(file,'utf8').split(/\r?\n/).filter(s=>/^\s*[A-Z][A-Z0-9_]*\s*=/.test(s)).map(s=>{const i=s.indexOf('=');return[s.slice(0,i).trim(),s.slice(i+1).trim().replace(/^(['"])(.*)\1$/,'$2')];}));}catch{return {};}};
@@ -27,6 +28,7 @@ function createGateway({root,store:providedStore,backendCall,fetchWorkflow=fetch
  const mailTimer=setInterval(()=>account.flush().catch(()=>{}),1500);
  mailTimer.unref();
  const controller=new Controller({store,config,onEvent:publish,backendCall,queueReceipt:account.queue});
+ const adminRecords=createAdminRecords({store,controller,publish});
  if(backendCall||config().hmacKey)controller.catalog.start();
  const adminContexts=new Map();
  const adminAssistant=createAdminAssistant({store,api:(...args)=>controller.api(...args),config,fetchWorkflow,contexts:adminContexts,
@@ -117,7 +119,10 @@ function createGateway({root,store:providedStore,backendCall,fetchWorkflow=fetch
    .finally(() => { paymentRefresh = null; });
  }
  async function snapshot(s){
-  const updates=[];for(const col of ['prospects','requests','customers','conversations','bookings'])for(const r of store.list(s.id,col,s.role==='admin'))updates.push({collection:col,version:r.serverVersion||1,record:r});
+  const updates=[];for(const col of ['prospects','requests','customers','conversations','bookings','team'])for(const r of store.list(s.id,col,s.role==='admin')){
+   const record=s.role==='admin'&&adminRecords.hidden(col,r.id)?{id:r.id,deleted:true}:r;
+   updates.push({collection:col,version:r.serverVersion||1,record});
+  }
   return {updates,cursor:0,cursor_epoch:epoch};
  }
  async function mutation(s,p,requestId){
@@ -125,10 +130,14 @@ function createGateway({root,store:providedStore,backendCall,fetchWorkflow=fetch
   const digest=hash(JSON.stringify(p)),existing=store.mutation(requestId);if(existing){if(existing.owner!==s.id||existing.hash!==digest)throw new GatewayError('IDEMPOTENCY_CONFLICT','El identificador ya corresponde a otra operación.',false,409);if(existing.result)return JSON.parse(existing.result);}else store.startMutation(requestId,s.id,digest);
   let data={committed:true,updates:[]};
   const target=s.role==='admin'&&intent.id?store.recordAny(intent.collection||'conversations',intent.id):null;
-  if(s.role==='admin'&&target&&intent.type==='record.patch'&&intent.collection==='requests'){
-   const status={'Nueva':'new','En gesti\u00f3n':'in_progress','Confirmada':'booked','Cancelada':'cancelled'}[intent.patch?.status];if(status==='booked'&&target.record.status!=='Confirmada')throw new GatewayError('BOOKING_FLOW_REQUIRED','La confirmaci\u00f3n requiere aceptaci\u00f3n y cupos.',false,409);if(target.record.bookingId&&status==='cancelled')throw new GatewayError('BOOKING_FLOW_REQUIRED','La reserva debe gestionarse con sus condiciones de cancelaci\u00f3n.',false,409);
-   const remote=await controller.read('requests',intent.id,requestId),payload={id:intent.id,expected_version:Number(remote.version)};if(status)payload.status=status;if(typeof intent.patch?.notes==='string')payload.notes=intent.patch.notes;
-   const saved=await controller.api('requests.upsert',payload,controller.op(requestId,'admin-request'));data.updates=[controller.record(target.owner,'requests',{...target.record,...(status?{status:intent.patch.status}:{}),...(payload.notes!==undefined?{notes:payload.notes}:{})},saved.data.version,requestId)];
+  if(s.role==='admin'&&intent.type==='record.archive'){
+   data.updates=await adminRecords.archive(intent,requestId);
+   if(!data.updates)throw new GatewayError('INVALID_CONTEXT','Este registro se gestiona desde su sección.',false,400);
+  }else if(s.role==='admin'&&intent.type==='record.patch'&&['customers','prospects','team'].includes(intent.collection)){
+   data.updates=await adminRecords.contact(s,intent,target,requestId);
+  }else if(s.role==='admin'&&intent.type==='record.patch'&&intent.collection==='requests'){
+   data.updates=await adminRecords.request(s,intent,target,requestId);
+   if(!data.updates)throw new GatewayError('BOOKING_FLOW_REQUIRED','La confirmación requiere aceptación y comprobación de cupos.',false,409);
   }else if(s.role==='admin'&&target&&intent.type==='record.patch'&&intent.collection==='conversations'){
    if(controller.usesBuffer(target.record.section)){await controller.ensureBuffer(target.owner,target.record);await controller.buffer.flush(target.owner,target.record,[],requestId+'-admin-before');}
    const remote=controller.usesBuffer(target.record.section)?await controller.read('conversations',intent.id,requestId):null;const statuses={'Pendiente':'open','En atenci\u00f3n':'assigned','Resuelta':'resolved'},payload={id:intent.id,section:target.record.section,expected_version:remote?Number(remote.version):target.record.serverVersion};if(statuses[intent.patch?.status])payload.status=statuses[intent.patch.status];
@@ -329,7 +338,7 @@ function createGateway({root,store:providedStore,backendCall,fetchWorkflow=fetch
     const p=await body(req);if(p.protocol!=='tt-gateway-v1')throw new GatewayError('INVALID_PROTOCOL','Versión de protocolo no válida.');let result;
     if(p.action==='sync.push'){
      if(typeof p.request_id!=='string'||!/^[a-zA-Z0-9_.:-]{8,120}$/.test(p.request_id))throw new GatewayError('INVALID_ID','Identificador de operación no válido.');
-     const key='mutation:'+p.request_id;let task=inflight.get(key);if(!task){task=mutation(s,p.payload||{},p.request_id).finally(()=>inflight.delete(key));inflight.set(key,task);}result=await task;
+     const key='mutation:'+s.id+':'+p.request_id;let task=inflight.get(key);if(!task){task=mutation(s,p.payload||{},p.request_id).finally(()=>inflight.delete(key));inflight.set(key,task);}result=await task;
     }else if(p.action==='sync.pull'){
      if (s.role === 'admin') refreshPayments();
      if(p.payload?.cursor_epoch&&p.payload.cursor_epoch!==epoch)throw new GatewayError('CURSOR_RESET','Se debe reiniciar la sincronizaci\u00f3n.',false,409);const cursor=Number(p.payload?.cursor||0);if(!Number.isSafeInteger(cursor)||cursor<0)throw new GatewayError('INVALID_CURSOR','Cursor no válido.');const events=store.events(s,cursor);result={events:events.filter(e=>e.type!=='update').map(e=>({type:e.type,detail:e.data})),updates:events.filter(e=>e.type==='update').flatMap(e=>e.data.updates||[]),cursor:events.length?events.at(-1).seq:Math.max(cursor,store.cursor()),cursor_epoch:epoch};

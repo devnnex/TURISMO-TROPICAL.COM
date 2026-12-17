@@ -1529,6 +1529,7 @@ const TT_WRITE_ACTIONS_ = [
   'mail.reset',
   'mail.booking',
   'prospects.upsert',
+  'prospects.session_contact',
   'customers.upsert',
   'requests.upsert',
   'conversations.upsert',
@@ -1548,6 +1549,7 @@ const TT_WRITE_ACTIONS_ = [
   'catalog.upsert',
   'settings.patch',
   'records.archive',
+  'records.hide',
   'tasks.claim',
   'tasks.complete',
   'tasks.fail',
@@ -1666,6 +1668,12 @@ function ttReadAction_(ctx, p) {
         if (TT_SCHEMA_[entity].fields.indexOf(k) < 0 || typeof filters[k] === 'object')
           ttFail_('INVALID_FILTER', 'Filtro no permitido.', 400, false);
       });
+      if (entity === 'prospects' && !p.query && !cursor && Object.keys(filters).length === 1 && filters.session_id) {
+        const matches = r.find('prospects','session_id',filters.session_id).filter(function (row) {
+          return !row.deleted;
+        });
+        return {records:matches.slice(0,limit).map(ttPublicRecord_),next_cursor:0,has_more:false,scan_limit:TT_BACKEND_.scanPage};
+      }
       const q = ttString_(p.query, 'query', 0, 100, false).toLowerCase();
       if (q && entity === 'bookings' && /^tt-[a-f0-9]{10}$/.test(q) && !cursor && !Object.keys(filters).length) {
         const matches = r.find('bookings', 'reference', q.toUpperCase()).filter(function (row) {
@@ -1808,6 +1816,8 @@ function ttWriteAction_(ctx, p) {
       return ttMail_(ctx,p);
     case 'prospects.upsert':
       return ttSaveProspect_(ctx, p);
+    case 'prospects.session_contact':
+      return ttSaveSessionContact_(ctx,p);
     case 'customers.upsert':
       ttRequireAdmin_(ctx);
       return ttSaveCustomer_(ctx, p);
@@ -1851,6 +1861,9 @@ function ttWriteAction_(ctx, p) {
     case 'records.archive':
       ttRequireAdmin_(ctx);
       return ttArchive_(ctx, p);
+    case 'records.hide':
+      ttRequireAdmin_(ctx);
+      return ttHide_(ctx,p);
     case 'tasks.claim':
       return ttClaimTasks_(ctx, p);
     case 'tasks.complete':
@@ -1973,6 +1986,31 @@ function ttIdentity_(repo, entity, fields, excludeId) {
     );
   return ids.length ? matches[ids[0]] : null;
 }
+function ttScopeContact_(fields, session, current) {
+  const inherited = current && ['email_key','phone_key','document_key'].map(function (key) {
+    return String(current[key] || '').match(/^(session:[a-f0-9]{20}:)/);
+  }).find(Boolean);
+  const prefix = inherited ? inherited[1] : session ? 'session:' + ttDigest_(session).slice(0,20) + ':' : '';
+  if (prefix) ['email_key','phone_key','document_key'].forEach(function (key) {
+    if (fields[key]) fields[key] = prefix + fields[key];
+  });
+}
+function ttSaveSessionContact_(ctx,p) {
+  ttKeys_(p,['id','session_id','section','name','email','phone','source','consent_at','consent_reference']);
+  const session=ttId_(p.session_id,'session_id',true),id=ttId_(p.id,'id',true);
+  if(!/^web-[a-f0-9]{36}$/.test(session))
+    ttFail_('INVALID_CONTEXT','Falta una sesión comercial válida.',400,false);
+  const owned=ctx.tx.get('prospects',id);
+  if(owned&&owned.session_id!==session)
+    ttFail_('IDENTITY_CONFLICT','El prospecto pertenece a otra sesión.',409,false);
+  const current=owned||ctx.tx.find('prospects','session_id',session)[0];
+  const payload=Object.assign({},p,current?{id:current.id,expected_version:Number(current.version)}:{});
+  try{return ttSaveProspect_(ctx,payload);}
+  catch(error){
+    if(error.ttCode!=='IDENTITY_CONFLICT')throw error;
+    return ttSaveProspect_(ctx,Object.assign({},payload,{isolate_contact:true}));
+  }
+}
 function ttSaveProspect_(ctx, p) {
   ttKeys_(p, [
     'id',
@@ -1985,6 +2023,7 @@ function ttSaveProspect_(ctx, p) {
     'city',
     'source',
     'session_id',
+    'isolate_contact',
     'section',
     'status',
     'budget_minor',
@@ -1996,9 +2035,13 @@ function ttSaveProspect_(ctx, p) {
     'next_followup_at',
     'notes',
   ]);
-  const fields = ttContact_(p),
-    identity = ttIdentity_(ctx.tx, 'prospects', fields),
-    requested = ttId_(p.id, 'id', false);
+  const fields = ttContact_(p), requested = ttId_(p.id, 'id', false);
+  const existing = requested && ctx.tx.get('prospects', requested);
+  const session = p.isolate_contact === true ? ttId_(p.session_id,'session_id',true) : '';
+  if (session && existing && existing.session_id !== session)
+    ttFail_('IDENTITY_CONFLICT','El prospecto pertenece a otra sesión.',409,false);
+  ttScopeContact_(fields,session,existing);
+  const identity = ttIdentity_(ctx.tx,'prospects',fields);
   if (requested && identity && identity.id !== requested)
     ttFail_('IDENTITY_CONFLICT', 'Ya existe un prospecto con esos datos. Usa su ID y versión.', 409, false);
   let current = requested ? ctx.tx.get('prospects', requested) : identity;
@@ -2058,9 +2101,9 @@ function ttSaveCustomer_(ctx, p) {
     'consent_reference',
     'notes',
   ]);
-  const fields = ttContact_(p),
-    identity = ttIdentity_(ctx.tx, 'customers', fields),
-    id = ttId_(p.id, 'id', false);
+  const fields = ttContact_(p), id = ttId_(p.id, 'id', false);
+  ttScopeContact_(fields,'',id && ctx.tx.get('customers',id));
+  const identity = ttIdentity_(ctx.tx,'customers',fields);
   if (id && identity && id !== identity.id)
     ttFail_('IDENTITY_CONFLICT', 'El contacto ya pertenece a otro cliente.', 409, false);
   const current = id ? ctx.tx.get('customers', id) : identity;
@@ -3201,6 +3244,31 @@ function ttCancelBooking_(ctx, p) {
     credit_minor: row.credit_minor,
     refund_executed: false,
   };
+}
+function ttHide_(ctx,p) {
+  ttKeys_(p,['entity','id','booking_id']);
+  const entity=ttEnum_(p.entity,['requests','bookings','customers','prospects','conversations','team'],'entity',true);
+  const item=ctx.tx.require(entity,ttId_(p.id,'id',true));
+  const bookingId=entity==='bookings'?item.id:entity==='requests'?item.booking_id:'';
+  if(p.booking_id && p.booking_id!==bookingId)
+    ttFail_('VERSION_CONFLICT','La solicitud cambió. Vuelve a abrir el detalle.',409,false);
+  const booking=bookingId && ctx.tx.require('bookings',bookingId);
+  let cancelled=null;
+  if(booking && ['pending','confirmed'].includes(booking.status))
+    cancelled=ttCancelBooking_(ctx,{booking_id:booking.id,expected_version:Number(booking.version),reason:'Retirada del panel de la agencia'});
+  if(cancelled && booking.request_id){
+    const request=ctx.tx.require('requests',booking.request_id);
+    const updated=ctx.tx.save('requests',request.id,{status:'cancelled'},undefined,{internal:true});
+    cancelled.request_version=updated.version;
+  }
+  const hidden=[{entity:entity,id:item.id}];
+  if(booking && entity==='requests')hidden.push({entity:'bookings',id:booking.id});
+  if(booking && entity==='bookings' && booking.request_id)hidden.push({entity:'requests',id:booking.request_id});
+  hidden.forEach(function (target) {
+    const key='admin.hidden.'+target.entity+'.'+ttDigest_(target.id).slice(0,24);
+    ctx.tx.save('config',key,{value_json:JSON.stringify(target),description:'Registro retirado del panel comercial.'},undefined,{internal:true});
+  });
+  return {hidden:hidden,cancelled:cancelled};
 }
 function ttBalance_(due, net) {
   return {

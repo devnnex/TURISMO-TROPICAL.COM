@@ -93,6 +93,10 @@ El identificador del comprobante se basa en la referencia de la reserva. El gate
 
 En **Asistente IA** del panel, el jefe puede consultar registros y revisar propuestas de actualización. La solicitud usa el modelo de n8n mediante un ticket privado de un solo uso. El gateway aplica el cambio solo al pulsar **Aplicar cambio**, usa la versión leída del registro y guarda con una clave de idempotencia. Las operaciones conservan las validaciones de Apps Script. El VPS guarda la credencial administrativa en `TT_ADMIN_HMAC_KEY`.
 
+Editar clientes, prospectos, solicitudes y equipo desde el panel guarda los cambios en la hoja. Al retirar un registro, el panel conserva el historial vinculado. Si se retira una reserva pendiente o confirmada, Apps Script la cancela y devuelve sus cupos como parte de la misma operación. El equipo gestiona eventuales reembolsos por separado.
+
+Una nueva sesión puede reservar con un correo o teléfono ya utilizado. El backend conserva el contacto de la sesión anterior y vincula los pasajeros a la reserva nueva. Después de confirmar, el panel genera el aviso y reproduce un tono cuando el navegador tiene audio habilitado. El botón **Probar sonido** habilita y comprueba ese audio.
+
 Para un restablecimiento autorizado desde el VPS, ejecuta `node integration/admin-setup.cjs --temporary` con la contraseña temporal por entrada estándar. El jefe recibe un enlace privado válido durante 24 horas. Al iniciar con ese enlace se abre el cambio de contraseña. El acceso anterior y sus sesiones se revocan, y los datos de la agencia siguen disponibles.
 
 ## Entorno de producción

@@ -241,12 +241,33 @@ const {createRuntime}=require('./apps-script-mock.cjs');const {Store}=require('.
   assert.equal(gateway.store.list('', 'bookings',true).length,1);
   console.log('PASS Private one-use activation creates the chief directly with email and password and preserves the reservation');
   const archivedBooking=runtime.records('bookings')[0];
+  const archiveResponses=[];
+  forgot.on('response',async response=>{
+   const request=response.request();
+   if(!response.url().endsWith('/api/gateway?panel=1')||request.method()!=='POST')return;
+   const intent=request.postDataJSON()?.payload?.intent;
+   if(intent?.type!=='record.archive')return;
+   const result=await response.json().catch(()=>({}));
+   archiveResponses.push({collection:intent.collection,status:response.status(),error:result.error?.code});
+  });
+  async function waitForArchive(collection){
+   try{
+    const state=await forgot.waitForFunction(collection=>{
+     const item=TT.sync.getStatus().queue.find(q=>q.intent.type==='record.archive'&&q.intent.collection===collection);
+     return !item?'committed':item.status==='failed'?item.errorCode||'failed':null;
+    },collection);
+    assert.equal(await state.jsonValue(),'committed');
+   }catch(error){
+    const queue=await forgot.evaluate(()=>TT.sync.getStatus().queue.map(({intent,status,errorCode})=>({collection:intent.collection,type:intent.type,status,errorCode})));
+    console.error({archiveResponses,queue});throw error;
+   }
+  }
   await forgot.goto(base+'/admin.html#customers');
   await forgot.locator('#customerTable [data-edit-customer]').first().click();
   await forgot.getByRole('button',{name:'Eliminar cliente'}).click();
   await forgot.locator('#confirmAction').click();
   await forgot.locator('#customerTable [data-edit-customer]').waitFor({state:'hidden'});
-  await forgot.waitForFunction(()=>TT.sync.getStatus().queue.length===0);
+  await waitForArchive('customers');
   assert.equal(runtime.records('bookings')[0].status,'confirmed','Removing a customer from the panel preserves its confirmed booking');
   assert(runtime.records('config').some(row=>row.id.startsWith('admin.hidden.customers.')));
   await forgot.goto(base+'/admin.html#requests');
@@ -254,7 +275,7 @@ const {createRuntime}=require('./apps-script-mock.cjs');const {Store}=require('.
   await forgot.getByRole('button',{name:'Retirar reserva'}).click();
   await forgot.locator('#confirmAction').click();
   await forgot.locator('#requestTable [data-open-request]').waitFor({state:'hidden'});
-  await forgot.waitForFunction(()=>TT.sync.getStatus().queue.length===0);
+  await waitForArchive('requests');
   assert.equal(runtime.records('bookings').find(row=>row.id===archivedBooking.id).status,'cancelled');
   assert.equal(runtime.records('departures').find(row=>row.id===archivedBooking.departure_id).seats_reserved,0);
   console.log('PASS Admin removes a linked customer without removing travel history, and cancels and archives a reservation through the panel');

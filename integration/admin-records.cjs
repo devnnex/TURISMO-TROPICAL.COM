@@ -33,8 +33,8 @@ function createAdminRecords({store,controller,publish}) {
    const current=store.recordAny('bookings',saved.cancelled.booking_id);
    if(current)controller.record(current.owner,'bookings',{...current.record,status:'cancelled',
     cancelled_at:new Date().toISOString(),credit_minor:saved.cancelled.credit_minor},saved.cancelled.version,requestId);
-   const requestId=updates.find(item=>item.collection==='requests')?.record.id;
-   const request=requestId&&store.recordAny('requests',requestId);
+   const linkedRequestId=updates.find(item=>item.collection==='requests')?.record.id;
+   const request=linkedRequestId&&store.recordAny('requests',linkedRequestId);
    if(request&&saved.cancelled.request_version)controller.record(request.owner,'requests',{...request.record,status:'Cancelada'},saved.cancelled.request_version,requestId);
    controller.catalog.invalidate();
   }

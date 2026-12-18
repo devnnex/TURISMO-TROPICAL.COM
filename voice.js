@@ -77,21 +77,23 @@
   document.getElementById('voiceCancel').onclick=discard;
   window.addEventListener('pagehide',discard);
   window.addEventListener('hashchange',discard);
+  window.addEventListener('tt:chat-reset',discard);
   form.addEventListener('submit',()=>announce(''));
   function refresh() {
     button.hidden = window.TT_REMOTE?.state !== 'connected' && !recorder;
-    button.disabled = busy;
+    button.disabled = busy || form.hasAttribute('data-chat-closed');
     const active = recorder?.state === 'recording';
     meter.hidden = !active;
     form.classList.toggle('is-recording',active);
-    input.disabled = active;
-    send.disabled = active || busy;
+    input.disabled = active || form.hasAttribute('data-chat-closed');
+    send.disabled = active || busy || form.hasAttribute('data-chat-closed');
     button.innerHTML = active ? stop : mic;
     const label = active ? 'Parar y transcribir' : recording ? 'Reintentar transcripción' : 'Grabar mensaje de voz';
     button.setAttribute('aria-label', label);
     button.title = label;
     button.setAttribute('aria-pressed', String(active));
   }
+  window.addEventListener('tt:chat-composer-change', refresh);
   function announce(message) {
     status.textContent = message;
     status.hidden = !message;
@@ -121,7 +123,7 @@
     }
   }
   button.onclick = async () => {
-    if (busy) return;
+    if (busy || form.hasAttribute('data-chat-closed')) return;
     if (recorder?.state === 'recording') { recorder.stop(); return; }
     if (recording && section === location.hash) { await transcribe(); return; }
     recording = null;
